@@ -1,0 +1,9 @@
+(async()=>{
+ const v=document.querySelector('video'); const c=document.createElement('canvas'); c.width=640;c.height=360; const g=c.getContext('2d'); let n=0;
+ setInterval(()=>{g.fillStyle='hsl('+(n++*4%360)+',70%,45%)';g.fillRect(0,0,640,360);g.fillStyle='#fff';g.font='80px sans-serif';g.fillText('TEST '+n,170,210)},60);
+ const s=c.captureStream(15); const ac=new AudioContext(); const o=ac.createOscillator(); const d=ac.createMediaStreamDestination(); o.connect(d); o.start(); s.addTrack(d.stream.getAudioTracks()[0]);
+ document.querySelector('.player-placeholder').innerText; document.body.appendChild(v);
+ v.style.cssText='position:fixed;left:0;top:0;width:100vw;height:56.25vw;z-index:99998;background:#000';
+ v.srcObject=s; window.__ftUserPaused=false; try{await v.play()}catch(e){return 'play failed '+e}
+ await new Promise(r=>setTimeout(r,1500)); return 'playing='+!v.paused+' size='+v.videoWidth+'x'+v.videoHeight;
+})()

@@ -51,6 +51,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/tvErrorTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="You\'re offline"
@@ -58,6 +59,7 @@
                 android:textSize="18sp" />
 
             <TextView
+                android:id="@+id/tvErrorMessage"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"

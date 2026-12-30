@@ -207,6 +207,9 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         setupBackNavigation()
         registerServiceListeners()
+        val background = ContextCompat.getColor(this, R.color.bg_dark)
+        webView.setBackgroundColor(background)
+        browseWebView.setBackgroundColor(background)
         setupShell()
         setPlayerState(PlayerState.HIDDEN, animate = false)
 
@@ -470,7 +473,7 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 browseSpinner.visibility = View.GONE
                 browseRefresh.isRefreshing = false
-                errorView.visibility = if (browseFailed) View.VISIBLE else View.GONE
+                updateBrowseNotice()
                 injectBrowseScripts()
                 updateTopBar()
             }
@@ -482,7 +485,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 if (request?.isForMainFrame == true) {
                     browseFailed = true
-                    errorView.visibility = View.VISIBLE
+                    updateBrowseNotice()
                 }
             }
 
@@ -498,6 +501,7 @@ class MainActivity : AppCompatActivity() {
                     currentTab = it
                     updateNavUi()
                 }
+                updateBrowseNotice()
                 updateTopBar()
             }
 
@@ -575,10 +579,30 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnTopDownloads).setOnClickListener { openDownloads() }
         findViewById<View>(R.id.btnErrorDownloads).setOnClickListener { openDownloads() }
         findViewById<View>(R.id.btnRetry).setOnClickListener {
+            if (needsSignIn()) {
+                browseWebView.loadUrl(SIGN_IN_URL)
+                return@setOnClickListener
+            }
             errorView.visibility = View.GONE
             browseSpinner.visibility = View.VISIBLE
             browseWebView.reload()
         }
+    }
+
+    /** YouTube serves an empty Subscriptions page when signed out. */
+    private fun needsSignIn(): Boolean =
+        !browseFailed && tabForUrl(browseWebView.url) == Tab.SUBS &&
+            CookieManager.getInstance().getCookie(Tab.HOME.url)?.contains("SAPISID=") != true
+
+    private fun updateBrowseNotice() {
+        val signIn = needsSignIn()
+        errorView.visibility = if (browseFailed || signIn) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.tvErrorTitle).text =
+            if (signIn) "Don't miss new videos" else "You're offline"
+        findViewById<TextView>(R.id.tvErrorMessage).text =
+            if (signIn) "Sign in to see your subscriptions." else "Check your connection, or watch your downloads."
+        findViewById<MaterialButton>(R.id.btnRetry).text = if (signIn) "Sign in" else "Try again"
+        findViewById<View>(R.id.btnErrorDownloads).visibility = if (signIn) View.GONE else View.VISIBLE
     }
 
     private fun openDownloads() = launchAway(Intent(this, DownloadsActivity::class.java))
@@ -1713,6 +1737,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val SHORTS_URL = "https://m.youtube.com/shorts"
+        private const val SIGN_IN_URL =
+            "https://accounts.google.com/ServiceLogin?service=youtube&continue=" +
+                "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"
         private const val BLANK = "about:blank"
         private const val DOCK_MS = 220L
         private val URL_REGEX = Regex("""https?://\S+""")
