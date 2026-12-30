@@ -75,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private var hideCommentsEnabled: Boolean = false
     private var hideRelatedEnabled: Boolean = false
     private var autoSkipAdsEnabled: Boolean = true
+    private var noIdlePauseEnabled: Boolean = true
     private var playbackSpeed: Float = 1.0f
 
     private var brightnessLevel: Float = -1f
@@ -123,6 +124,7 @@ class MainActivity : AppCompatActivity() {
         hideCommentsEnabled = prefs.getBoolean(KEY_HIDE_COMMENTS, false)
         hideRelatedEnabled = prefs.getBoolean(KEY_HIDE_RELATED, false)
         autoSkipAdsEnabled = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
+        noIdlePauseEnabled = prefs.getBoolean(KEY_NO_IDLE_PAUSE, true)
         playbackSpeed = prefs.getFloat(KEY_SPEED, 1.0f)
     }
 
@@ -136,6 +138,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean(KEY_HIDE_COMMENTS, hideCommentsEnabled)
             .putBoolean(KEY_HIDE_RELATED, hideRelatedEnabled)
             .putBoolean(KEY_AUTO_SKIP_ADS, autoSkipAdsEnabled)
+            .putBoolean(KEY_NO_IDLE_PAUSE, noIdlePauseEnabled)
             .putFloat(KEY_SPEED, playbackSpeed)
             .apply()
     }
@@ -390,7 +393,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyConfigToWebView() {
         val js = "window.__ftApplyConfig && window.__ftApplyConfig(" +
             "'$playbackMode', '$defaultQuality', $loopEnabled, $playbackSpeed, " +
-            "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, $autoSkipAdsEnabled);"
+            "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, $autoSkipAdsEnabled, $noIdlePauseEnabled);"
         webView.evaluateJavascript(js, null)
     }
 
@@ -495,6 +498,7 @@ class MainActivity : AppCompatActivity() {
         val chipLoop = view.findViewById<Chip>(R.id.chipLoop)
         val chipAutoPip = view.findViewById<Chip>(R.id.chipAutoPip)
         val chipAutoSkipAds = view.findViewById<Chip>(R.id.chipAutoSkipAds)
+        val chipNoIdlePause = view.findViewById<Chip>(R.id.chipNoIdlePause)
         val chipHideShorts = view.findViewById<Chip>(R.id.chipHideShorts)
         val chipHideComments = view.findViewById<Chip>(R.id.chipHideComments)
         val chipHideRelated = view.findViewById<Chip>(R.id.chipHideRelated)
@@ -584,6 +588,13 @@ class MainActivity : AppCompatActivity() {
         chipAutoSkipAds.isChecked = autoSkipAdsEnabled
         chipAutoSkipAds.setOnCheckedChangeListener { _, checked ->
             autoSkipAdsEnabled = checked
+            savePreferences()
+            applyConfigToWebView()
+        }
+
+        chipNoIdlePause.isChecked = noIdlePauseEnabled
+        chipNoIdlePause.setOnCheckedChangeListener { _, checked ->
+            noIdlePauseEnabled = checked
             savePreferences()
             applyConfigToWebView()
         }
@@ -846,6 +857,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_HIDE_COMMENTS = "hide_comments_enabled"
         private const val KEY_HIDE_RELATED = "hide_related_enabled"
         private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads_enabled"
+        private const val KEY_NO_IDLE_PAUSE = "no_idle_pause_enabled"
         private const val KEY_SPEED = "playback_speed"
 
         const val MODE_NORMAL = "normal"

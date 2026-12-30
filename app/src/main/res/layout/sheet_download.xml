@@ -166,6 +166,13 @@
                 android:text="Auto Skip Ads" />
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chipNoIdlePause"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="No Still Watching" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chipHideShorts"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"

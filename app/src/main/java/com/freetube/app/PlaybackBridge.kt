@@ -111,6 +111,7 @@ class PlaybackBridge(
                 window.__ftHideComments = Boolean(window.__ftHideComments);
                 window.__ftHideRelated = Boolean(window.__ftHideRelated);
                 window.__ftAutoSkipAds = (window.__ftAutoSkipAds !== undefined) ? Boolean(window.__ftAutoSkipAds) : true;
+                window.__ftNoIdlePause = (window.__ftNoIdlePause !== undefined) ? Boolean(window.__ftNoIdlePause) : true;
 
                 function syncState() {
                     const v = document.querySelector('video');
@@ -309,7 +310,36 @@ class PlaybackBridge(
                     }
                 }
 
-                window.__ftApplyConfig = function(mode, quality, loop, speed, hideShorts, hideComments, hideRelated, autoSkipAds) {
+                function preventIdlePause() {
+                    if (!window.__ftNoIdlePause) return;
+                    const v = document.querySelector('video');
+                    if (v && !v.paused && !v.ended) {
+                        try { window._lact = Date.now(); } catch (e) {}
+                    }
+                    const dialogs = document.querySelectorAll(
+                        'ytm-confirm-dialog-renderer, yt-confirm-dialog-renderer, tp-yt-paper-dialog, dialog, .ytm-dialog-container'
+                    );
+                    for (let i = 0; i < dialogs.length; i++) {
+                        const dlg = dialogs[i];
+                        const txt = (dlg.innerText || dlg.textContent || '').toLowerCase();
+                        if (txt.includes('continue watching') || txt.includes('still watching') || txt.includes('video paused')) {
+                            const buttons = dlg.querySelectorAll('button, c3-material-button, yt-button-renderer');
+                            for (let j = 0; j < buttons.length; j++) {
+                                const b = buttons[j];
+                                const label = (b.innerText || b.getAttribute('aria-label') || '').trim().toLowerCase();
+                                if (label === 'yes' || label === 'continue' || label === 'ok' || label.includes('continue')) {
+                                    try { b.click(); } catch (e) {}
+                                    if (v && v.paused) {
+                                        try { v.play().catch(function(){}); } catch (e) {}
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                window.__ftApplyConfig = function(mode, quality, loop, speed, hideShorts, hideComments, hideRelated, autoSkipAds, noIdlePause) {
                     window.__ftMode = mode || 'normal';
                     window.__ftQuality = quality || 'auto';
                     window.__ftLoop = Boolean(loop);
@@ -318,6 +348,7 @@ class PlaybackBridge(
                     window.__ftHideComments = Boolean(hideComments);
                     window.__ftHideRelated = Boolean(hideRelated);
                     window.__ftAutoSkipAds = Boolean(autoSkipAds);
+                    window.__ftNoIdlePause = Boolean(noIdlePause);
                     applySettingsToVideo();
                     syncState();
                 };
@@ -327,6 +358,7 @@ class PlaybackBridge(
                     attachVideoListeners();
                     applySettingsToVideo();
                     tryAutoSkipAd();
+                    preventIdlePause();
                     tickCount++;
                     if (location.href !== lastUrl || document.title !== lastTitle) {
                         lastUrl = location.href;
