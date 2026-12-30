@@ -24,6 +24,7 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     }
 
     var gestureListener: GestureListener? = null
+    var gesturesEnabled: Boolean = true
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop * 2
     private var downX = 0f
@@ -33,7 +34,7 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     private var isLeftSide = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (gestureListener == null) return super.onInterceptTouchEvent(ev)
+        if (!gesturesEnabled || gestureListener == null) return super.onInterceptTouchEvent(ev)
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

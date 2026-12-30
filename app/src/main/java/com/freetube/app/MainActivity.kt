@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var hideRelatedEnabled: Boolean = false
     private var autoSkipAdsEnabled: Boolean = true
     private var noIdlePauseEnabled: Boolean = true
+    private var swipeGesturesEnabled: Boolean = true
     private var playbackSpeed: Float = 1.0f
 
     private var brightnessLevel: Float = -1f
@@ -125,6 +126,7 @@ class MainActivity : AppCompatActivity() {
         hideRelatedEnabled = prefs.getBoolean(KEY_HIDE_RELATED, false)
         autoSkipAdsEnabled = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
         noIdlePauseEnabled = prefs.getBoolean(KEY_NO_IDLE_PAUSE, true)
+        swipeGesturesEnabled = prefs.getBoolean(KEY_SWIPE_GESTURES, true)
         playbackSpeed = prefs.getFloat(KEY_SPEED, 1.0f)
     }
 
@@ -139,6 +141,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean(KEY_HIDE_RELATED, hideRelatedEnabled)
             .putBoolean(KEY_AUTO_SKIP_ADS, autoSkipAdsEnabled)
             .putBoolean(KEY_NO_IDLE_PAUSE, noIdlePauseEnabled)
+            .putBoolean(KEY_SWIPE_GESTURES, swipeGesturesEnabled)
             .putFloat(KEY_SPEED, playbackSpeed)
             .apply()
     }
@@ -179,6 +182,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupFullscreenGestures() {
+        fullscreenContainer.gesturesEnabled = swipeGesturesEnabled
         fullscreenContainer.gestureListener = object : FullscreenGestureLayout.GestureListener {
             override fun onBrightnessDelta(deltaFraction: Float) {
                 if (brightnessLevel < 0f) {
@@ -495,6 +499,8 @@ class MainActivity : AppCompatActivity() {
         val chipGroupMode = view.findViewById<ChipGroup>(R.id.chipGroupMode)
         val chipGroupDefaultQuality = view.findViewById<ChipGroup>(R.id.chipGroupDefaultQuality)
         val chipTouchLock = view.findViewById<Chip>(R.id.chipTouchLock)
+        val chipMiniPlayer = view.findViewById<Chip>(R.id.chipMiniPlayer)
+        val chipSwipeGestures = view.findViewById<Chip>(R.id.chipSwipeGestures)
         val chipLoop = view.findViewById<Chip>(R.id.chipLoop)
         val chipAutoPip = view.findViewById<Chip>(R.id.chipAutoPip)
         val chipAutoSkipAds = view.findViewById<Chip>(R.id.chipAutoSkipAds)
@@ -569,6 +575,29 @@ class MainActivity : AppCompatActivity() {
         chipTouchLock.setOnClickListener {
             dialog.dismiss()
             enableTouchLock()
+        }
+
+        chipMiniPlayer.setOnClickListener {
+            dialog.dismiss()
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+                try {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                    enterPictureInPictureMode(params)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Mini Player not available right now", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(this, "Picture-in-Picture not supported on this device", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        chipSwipeGestures.isChecked = swipeGesturesEnabled
+        chipSwipeGestures.setOnCheckedChangeListener { _, checked ->
+            swipeGesturesEnabled = checked
+            fullscreenContainer.gesturesEnabled = checked
+            savePreferences()
         }
 
         chipLoop.isChecked = loopEnabled
@@ -858,6 +887,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_HIDE_RELATED = "hide_related_enabled"
         private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads_enabled"
         private const val KEY_NO_IDLE_PAUSE = "no_idle_pause_enabled"
+        private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
         private const val KEY_SPEED = "playback_speed"
 
         const val MODE_NORMAL = "normal"
