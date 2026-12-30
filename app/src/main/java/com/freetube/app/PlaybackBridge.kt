@@ -395,7 +395,7 @@ class PlaybackBridge(
                         } catch (e) {}
                     }
 
-                    // 2. Also fire JS click events as fallback (e.g., while screen is off)
+                    // 2. Also fire JS click events as fallback
                     try {
                         ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
                             btn.dispatchEvent(new MouseEvent(type, {
@@ -408,6 +408,21 @@ class PlaybackBridge(
                         });
                         btn.click();
                     } catch (e) {}
+
+                    // 3. Screen-off / background guarantee: if the clickable Skip button is still
+                    //    present on an active ad 350ms later, advance the ad video to its end.
+                    setTimeout(function() {
+                        if (!window.__ftAutoSkipAds) return;
+                        const adShowing = document.querySelector('#movie_player.ad-showing, .html5-video-player.ad-showing');
+                        if (!adShowing || !findClickableSkipButton()) return;
+                        const v = document.querySelector('video');
+                        if (v && isFinite(v.duration) && v.duration > 0) {
+                            try {
+                                v.currentTime = v.duration;
+                                if (v.paused) v.play().catch(function(){});
+                            } catch (e) {}
+                        }
+                    }, 350);
                 }
 
                 function preventIdlePause() {
