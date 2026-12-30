@@ -3,7 +3,10 @@ package com.freetube.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -14,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
@@ -56,9 +60,26 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnUnlockTouch: MaterialButton
 
     private lateinit var audioManager: AudioManager
+    private lateinit var powerManager: PowerManager
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideHudRunnable = Runnable { tvGestureHud.visibility = View.GONE }
     private val hideUnlockBtnRunnable = Runnable { btnUnlockTouch.visibility = View.GONE }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && isPlaying) {
+                webView.keepActive = true
+                webView.onResume()
+                webView.resumeTimers()
+                uiHandler.postDelayed({
+                    webView.evaluateJavascript("window.__ftOnScreenOff && window.__ftOnScreenOff();", null)
+                }, 120)
+                uiHandler.postDelayed({
+                    webView.evaluateJavascript("window.__ftOnScreenOff && window.__ftOnScreenOff();", null)
+                }, 480)
+            }
+        }
+    }
 
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -100,6 +121,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         audioManager = getSystemService(AudioManager::class.java)
+        powerManager = getSystemService(PowerManager::class.java)
         webView = findViewById(R.id.webView)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         tvGestureHud = findViewById(R.id.tvGestureHud)
@@ -108,6 +130,13 @@ class MainActivity : AppCompatActivity() {
         tvModeBadge = findViewById(R.id.tvModeBadge)
         touchLockOverlay = findViewById(R.id.touchLockOverlay)
         btnUnlockTouch = findViewById(R.id.btnUnlockTouch)
+
+        val screenFilter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenOffReceiver, screenFilter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenOffReceiver, screenFilter)
+        }
 
         loadPreferences()
         requestRuntimePermissions()
@@ -349,6 +378,7 @@ class MainActivity : AppCompatActivity() {
             onPlaybackChanged = { playing, title, url, positionMs, durationMs, speed ->
                 runOnUiThread {
                     isPlaying = playing
+                    webView.keepActive = playing
                     currentTitle = title
                     currentUrl = url
                     if (playing || serviceStarted) {
@@ -526,6 +556,7 @@ class MainActivity : AppCompatActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (autoPipEnabled &&
+            powerManager.isInteractive &&
             isPlaying &&
             playbackMode != MODE_AUDIO_ONLY &&
             isVideoUrl(currentUrl) &&
@@ -992,12 +1023,21 @@ class MainActivity : AppCompatActivity() {
         PlaybackService.mediaCommandListener = { command ->
             runOnUiThread {
                 when (command) {
-                    PlaybackService.ACTION_PLAY ->
+                    PlaybackService.ACTION_PLAY -> {
+                        webView.keepActive = true
+                        webView.onResume()
+                        webView.resumeTimers()
                         webView.evaluateJavascript("window.__ftPlay && window.__ftPlay();", null)
-                    PlaybackService.ACTION_PAUSE, PlaybackService.ACTION_STOP ->
+                    }
+                    PlaybackService.ACTION_PAUSE, PlaybackService.ACTION_STOP -> {
+                        webView.keepActive = false
                         webView.evaluateJavascript("window.__ftPause && window.__ftPause();", null)
-                    PlaybackService.ACTION_TOGGLE ->
+                    }
+                    PlaybackService.ACTION_TOGGLE -> {
+                        webView.onResume()
+                        webView.resumeTimers()
                         webView.evaluateJavascript("window.__ftToggle && window.__ftToggle();", null)
+                    }
                     PlaybackService.ACTION_NEXT ->
                         webView.evaluateJavascript("window.__ftNext && window.__ftNext();", null)
                     PlaybackService.ACTION_PREV ->
@@ -1051,6 +1091,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         PlaybackService.mediaCommandListener = null
         PlaybackService.seekCommandListener = null
         DownloadService.statusListener = null

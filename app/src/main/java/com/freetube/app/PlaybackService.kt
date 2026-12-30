@@ -9,8 +9,11 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -82,7 +85,12 @@ class PlaybackService : Service() {
     private var artworkJob: Job? = null
 
     private lateinit var mediaSession: MediaSessionCompat
+    private lateinit var audioManager: AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
     private var currentTitle: String = "FreeTube"
     private var currentVideoId: String? = null
     private var currentArtwork: Bitmap? = null
@@ -91,6 +99,16 @@ class PlaybackService : Service() {
     private var currentDurationMs: Long = 0L
     private var currentSpeed: Float = 1.0f
     private var isForegroundStarted: Boolean = false
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                hasAudioFocus = false
+                mediaCommandListener?.invoke(ACTION_PAUSE)
+            }
+        }
+    }
 
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -102,12 +120,27 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(AudioManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FreeTube::PlaybackWakeLock")
 
+        val wm = applicationContext.getSystemService(WifiManager::class.java)
+        val wifiLockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            @Suppress("DEPRECATION")
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wifiLock = wm?.createWifiLock(wifiLockMode, "FreeTube::WifiLock")?.apply {
+            setReferenceCounted(false)
+        }
+
         mediaSession = MediaSessionCompat(this, "FreeTubeSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() { mediaCommandListener?.invoke(ACTION_PLAY) }
+                override fun onPlay() {
+                    requestAudioFocus()
+                    mediaCommandListener?.invoke(ACTION_PLAY)
+                }
                 override fun onPause() { mediaCommandListener?.invoke(ACTION_PAUSE) }
                 override fun onSkipToNext() { mediaCommandListener?.invoke(ACTION_NEXT) }
                 override fun onSkipToPrevious() { mediaCommandListener?.invoke(ACTION_PREV) }
@@ -132,6 +165,29 @@ class PlaybackService : Service() {
         } else {
             registerReceiver(becomingNoisyReceiver, noisyFilter)
         }
+    }
+
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) return
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(audioFocusChangeListener)
+            .build()
+        audioFocusRequest = req
+        val res = audioManager.requestAudioFocus(req)
+        hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    }
+
+    private fun abandonAudioFocus() {
+        audioFocusRequest?.let {
+            audioManager.abandonAudioFocusRequest(it)
+        }
+        audioFocusRequest = null
+        hasAudioFocus = false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -160,7 +216,10 @@ class PlaybackService : Service() {
                     loadThumbnailAsync(videoId)
                 }
 
-                updateWakeLock(isPlaying)
+                if (isPlaying) {
+                    requestAudioFocus()
+                }
+                updateLocks(isPlaying)
                 updateMediaSession()
                 if (notificationChanged) showOrUpdateNotification()
             }
@@ -176,7 +235,11 @@ class PlaybackService : Service() {
                     if (isForegroundStarted) showOrUpdateNotification()
                 }
             }
-            ACTION_PLAY, ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV,
+            ACTION_PLAY -> {
+                requestAudioFocus()
+                mediaCommandListener?.invoke(ACTION_PLAY)
+            }
+            ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV,
             ACTION_REWIND_10, ACTION_FORWARD_10 -> {
                 mediaCommandListener?.invoke(intent.action!!)
             }
@@ -251,12 +314,22 @@ class PlaybackService : Service() {
         }
     }
 
-    private fun updateWakeLock(playing: Boolean) {
-        val wl = wakeLock ?: return
-        if (playing) {
-            if (!wl.isHeld) wl.acquire(4 * 60 * 60 * 1000L)
-        } else {
-            if (wl.isHeld) wl.release()
+    private fun updateLocks(playing: Boolean) {
+        wakeLock?.let { wl ->
+            if (playing) {
+                if (!wl.isHeld) wl.acquire(6 * 60 * 60 * 1000L)
+            } else {
+                if (wl.isHeld) wl.release()
+            }
+        }
+        wifiLock?.let { wfl ->
+            try {
+                if (playing) {
+                    if (!wfl.isHeld) wfl.acquire()
+                } else {
+                    if (wfl.isHeld) wfl.release()
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -364,7 +437,8 @@ class PlaybackService : Service() {
         sleepJob?.cancel()
         sleepOnTrackEnd = false
         sleepTimerEndMs = 0L
-        updateWakeLock(false)
+        abandonAudioFocus()
+        updateLocks(false)
         isForegroundStarted = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -375,7 +449,8 @@ class PlaybackService : Service() {
         serviceScope.cancel()
         sleepOnTrackEnd = false
         sleepTimerEndMs = 0L
-        updateWakeLock(false)
+        abandonAudioFocus()
+        updateLocks(false)
         try { unregisterReceiver(becomingNoisyReceiver) } catch (_: Exception) {}
         mediaSession.isActive = false
         mediaSession.release()

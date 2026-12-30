@@ -84,14 +84,16 @@ class PlaybackBridge(
                         get: function() { return 'visible'; },
                         configurable: true
                     });
+                    document.hasFocus = function() { return true; };
                 } catch (e) {}
 
-                // 2. Block visibilitychange / pagehide / freeze events
+                // 2. Block visibilitychange / pagehide / freeze / blur events
                 const blockedEvents = new Set([
                     'visibilitychange',
                     'webkitvisibilitychange',
                     'pagehide',
-                    'freeze'
+                    'freeze',
+                    'blur'
                 ]);
 
                 const origDocAdd = Document.prototype.addEventListener;
@@ -106,14 +108,31 @@ class PlaybackBridge(
                     return origWinAdd.call(this, type, listener, options);
                 };
 
-                document.addEventListener('visibilitychange', function(e) {
-                    e.stopImmediatePropagation();
+                ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'].forEach(function(evt) {
+                    origDocAdd.call(document, evt, function(e) {
+                        e.stopImmediatePropagation();
+                    }, true);
+                    origWinAdd.call(window, evt, function(e) {
+                        e.stopImmediatePropagation();
+                    }, true);
+                });
+                origWinAdd.call(window, 'blur', function(e) {
+                    if (e.target === window) e.stopImmediatePropagation();
                 }, true);
 
                 // 3. State & settings
                 let lastUrl = location.href;
                 let lastTitle = document.title;
                 let attachedVideo = null;
+                let lastUserTouchMs = 0;
+                let autoResumeTimestamps = [];
+                window.__ftUserPaused = false;
+
+                ['touchstart', 'pointerdown', 'mousedown', 'keydown'].forEach(function(evt) {
+                    origDocAdd.call(document, evt, function() {
+                        lastUserTouchMs = Date.now();
+                    }, true);
+                });
 
                 window.__ftMode = window.__ftMode || 'normal';
                 window.__ftQuality = window.__ftQuality || 'auto';
@@ -149,6 +168,7 @@ class PlaybackBridge(
                 function onEndedHandler() {
                     const v = document.querySelector('video');
                     if (window.__ftLoop && v) {
+                        window.__ftUserPaused = false;
                         v.currentTime = 0;
                         v.play().catch(function(){});
                         syncState();
@@ -160,13 +180,48 @@ class PlaybackBridge(
                     syncState();
                 }
 
+                function onVideoPlayHandler() {
+                    window.__ftUserPaused = false;
+                    syncState();
+                }
+
+                function onVideoPauseHandler() {
+                    const v = document.querySelector('video');
+                    if (!v || v.ended) {
+                        syncState();
+                        return;
+                    }
+                    const now = Date.now();
+                    // If the user tapped the screen recently or explicitly pressed Pause, respect it
+                    if (window.__ftUserPaused || (now - lastUserTouchMs < 1300)) {
+                        window.__ftUserPaused = true;
+                        syncState();
+                        return;
+                    }
+                    // Otherwise it's an involuntary screen-off / background pause — resume automatically
+                    autoResumeTimestamps = autoResumeTimestamps.filter(function(t) { return now - t < 6000; });
+                    if (autoResumeTimestamps.length < 6) {
+                        autoResumeTimestamps.push(now);
+                        setTimeout(function() {
+                            const vid = document.querySelector('video');
+                            if (vid && vid.paused && !vid.ended && !window.__ftUserPaused) {
+                                vid.play().catch(function(){});
+                            }
+                        }, 120);
+                    }
+                    syncState();
+                }
+
                 function attachVideoListeners() {
                     const v = document.querySelector('video');
                     if (v && v !== attachedVideo) {
                         attachedVideo = v;
-                        ['play', 'playing', 'pause', 'loadedmetadata', 'durationchange', 'seeked', 'ratechange'].forEach(function(evt) {
+                        ['loadedmetadata', 'durationchange', 'seeked', 'ratechange'].forEach(function(evt) {
                             v.addEventListener(evt, syncState, false);
                         });
+                        v.addEventListener('play', onVideoPlayHandler, false);
+                        v.addEventListener('playing', onVideoPlayHandler, false);
+                        v.addEventListener('pause', onVideoPauseHandler, false);
                         v.addEventListener('ended', onEndedHandler, false);
                         applySettingsToVideo();
                         syncState();
@@ -623,17 +678,44 @@ class PlaybackBridge(
                 }, 800);
 
                 window.__ftPlay = function() {
+                    window.__ftUserPaused = false;
+                    autoResumeTimestamps = [];
                     const v = document.querySelector('video');
-                    if (v) v.play().catch(function(){});
+                    if (!v) return;
+                    v.play().catch(function(){});
+                    setTimeout(function() {
+                        const vid = document.querySelector('video');
+                        if (vid && vid.paused && !vid.ended && !window.__ftUserPaused) {
+                            vid.play().catch(function(){});
+                        }
+                    }, 220);
+                    setTimeout(function() {
+                        const vid = document.querySelector('video');
+                        if (vid && vid.paused && !vid.ended && !window.__ftUserPaused) {
+                            vid.play().catch(function(){});
+                        }
+                    }, 550);
                 };
                 window.__ftPause = function() {
+                    window.__ftUserPaused = true;
                     const v = document.querySelector('video');
                     if (v) v.pause();
                 };
                 window.__ftToggle = function() {
                     const v = document.querySelector('video');
                     if (!v) return;
-                    if (v.paused) v.play().catch(function(){}); else v.pause();
+                    if (v.paused) {
+                        window.__ftPlay();
+                    } else {
+                        window.__ftPause();
+                    }
+                };
+                window.__ftOnScreenOff = function() {
+                    if (window.__ftUserPaused) return;
+                    const v = document.querySelector('video');
+                    if (v && v.paused && !v.ended) {
+                        v.play().catch(function(){});
+                    }
                 };
                 window.__ftSeekTo = function(posMs) {
                     const v = document.querySelector('video');
