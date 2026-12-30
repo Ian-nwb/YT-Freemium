@@ -9,6 +9,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileInputStream
 import java.util.UUID
+import kotlin.math.roundToInt
 
 class DownloadService : Service() {
 
@@ -42,6 +44,8 @@ class DownloadService : Service() {
 
         private const val PROGRESS_NOTIFICATION_ID = 2001
         private var resultNotificationSeq = 2100
+        private val PERCENT_REGEX = Regex("""(\d+(?:\.\d+)?)%""")
+        private const val NOTIFY_THROTTLE_MS = 400L
 
         @Volatile
         var statusListener: ((message: String) -> Unit)? = null
@@ -59,6 +63,10 @@ class DownloadService : Service() {
     private val queue = Channel<DownloadJob>(Channel.UNLIMITED)
     private lateinit var notificationManager: NotificationManager
     private var isForegroundStarted = false
+    private var lastNotifyMs = 0L
+    private var lastNotifiedPct = -2
+    private var lastNotifiedTitle = ""
+
     @Volatile
     private var activeCount = 0
 
@@ -83,23 +91,18 @@ class DownloadService : Service() {
                 queue.trySend(DownloadJob(url, title, format, quality, isPlaylist))
             }
             ACTION_UPDATE_YTDLP -> {
-                ensureForeground("Updating download engine…", "FreeTube", -1)
+                ensureForeground("Updating yt-dlp engine…", "Downloading latest extractor", -1)
                 activeCount++
                 serviceScope.launch {
                     try {
-                        if (!FreeTubeApp.ensureYtDlInitialized(application)) {
-                            notifyResult("Engine init failed", FreeTubeApp.ytDlInitError ?: "Error")
-                        } else {
-                            val status = YoutubeDL.getInstance()
-                                .updateYoutubeDL(application, YoutubeDL.UpdateChannel._STABLE)
-                            val msg = when (status) {
-                                YoutubeDL.UpdateStatus.DONE -> "Download engine updated"
-                                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Download engine is already up to date"
-                                else -> "Update check finished"
-                            }
-                            notifyResult("FreeTube", msg)
-                            statusListener?.invoke(msg)
+                        val status = FreeTubeApp.ensureYtDlUpdated(application, force = true)
+                        val msg = when (status) {
+                            YoutubeDL.UpdateStatus.DONE -> "Download engine updated"
+                            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Download engine is already up to date"
+                            null -> "Update failed — check internet connection"
                         }
+                        notifyResult("FreeTube", msg)
+                        statusListener?.invoke(msg)
                     } catch (e: Exception) {
                         Log.e("DownloadService", "Update failed", e)
                         val msg = "Update failed: ${e.message}"
@@ -132,9 +135,72 @@ class DownloadService : Service() {
         }
     }
 
+    private fun buildRequest(job: DownloadJob, tempDir: File): YoutubeDLRequest {
+        return YoutubeDLRequest(job.url).apply {
+            if (job.isPlaylist) {
+                addOption("--yes-playlist")
+                addOption("--ignore-errors")
+            } else {
+                addOption("--no-playlist")
+            }
+            addOption("--newline")
+            addOption("--progress")
+            addOption("--no-warnings")
+            addOption("--restrict-filenames")
+            addOption("-o", "${tempDir.absolutePath}/%(title).80s.%(ext)s")
+
+            if (job.format == FORMAT_MP3) {
+                addOption("-x")
+                addOption("--audio-format", "mp3")
+                addOption("--audio-quality", "0")
+                addOption("--embed-metadata")
+            } else {
+                val formatSpec = when (job.quality) {
+                    "480" -> "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best"
+                    "720" -> "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best"
+                    else -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+                }
+                addOption("-f", formatSpec)
+                addOption("--merge-output-format", "mp4")
+            }
+        }
+    }
+
+    private fun executeDownload(job: DownloadJob, tempDir: File, label: String) {
+        val request = buildRequest(job, tempDir)
+        lastNotifiedPct = -2
+        lastNotifiedTitle = ""
+        updateProgress("Downloading $label • 0%", job.title, 0, force = true)
+
+        YoutubeDL.getInstance().execute(request, job.url) { progress, etaInSeconds, line ->
+            val parsedPct = when {
+                progress in 0f..100f -> progress.roundToInt().coerceIn(0, 100)
+                else -> PERCENT_REGEX.find(line)?.groupValues?.getOrNull(1)
+                    ?.toFloatOrNull()?.roundToInt()?.coerceIn(0, 100) ?: -1
+            }
+
+            val isConverting = line.contains("[ExtractAudio]", ignoreCase = true) ||
+                line.contains("[Merger]", ignoreCase = true) ||
+                line.contains("[Fixup", ignoreCase = true) ||
+                line.contains("[Metadata]", ignoreCase = true)
+
+            if (isConverting) {
+                updateProgress("Converting $label…", job.title, -1, force = true)
+            } else if (parsedPct in 0..100) {
+                val etaSuffix = if (etaInSeconds in 1..36000) " • ${etaInSeconds}s left" else ""
+                updateProgress(
+                    "Downloading $label • $parsedPct%$etaSuffix",
+                    job.title,
+                    parsedPct,
+                    force = (parsedPct == 100)
+                )
+            }
+        }
+    }
+
     private fun runDownload(job: DownloadJob) {
         val label = if (job.isPlaylist) "${job.format.uppercase()} Playlist" else job.format.uppercase()
-        updateProgress("Initializing $label engine…", job.title, -1)
+        updateProgress("Initializing $label engine…", job.title, -1, force = true)
 
         if (!FreeTubeApp.ensureYtDlInitialized(application)) {
             val err = FreeTubeApp.ytDlInitError ?: "Engine failed to initialize"
@@ -143,45 +209,26 @@ class DownloadService : Service() {
             return
         }
 
+        // First run: auto-update yt-dlp so we never hit YouTube's >90-day stale extractor error
+        if (!FreeTubeApp.hasUpdatedYtDl(application)) {
+            updateProgress("Updating download engine (first run)…", job.title, -1, force = true)
+            FreeTubeApp.ensureYtDlUpdated(application, force = true)
+        }
+
         val tempDir = File(cacheDir, "dl_${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            val request = YoutubeDLRequest(job.url).apply {
-                if (job.isPlaylist) {
-                    addOption("--yes-playlist")
-                    addOption("--ignore-errors")
+            try {
+                executeDownload(job, tempDir, label)
+            } catch (firstErr: Exception) {
+                Log.w("DownloadService", "First attempt failed, updating yt-dlp and retrying", firstErr)
+                tempDir.listFiles()?.forEach { it.deleteRecursively() }
+                updateProgress("Updating download engine & retrying…", job.title, -1, force = true)
+                val updated = FreeTubeApp.ensureYtDlUpdated(application, force = true)
+                if (updated != null) {
+                    executeDownload(job, tempDir, label)
                 } else {
-                    addOption("--no-playlist")
+                    throw firstErr
                 }
-                addOption("--restrict-filenames")
-                addOption("-o", "${tempDir.absolutePath}/%(title).80s.%(ext)s")
-
-                if (job.format == FORMAT_MP3) {
-                    addOption("-x")
-                    addOption("--audio-format", "mp3")
-                    addOption("--audio-quality", "0")
-                    addOption("--embed-metadata")
-                } else {
-                    val formatSpec = when (job.quality) {
-                        "480" -> "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best"
-                        "720" -> "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best"
-                        else -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
-                    }
-                    addOption("-f", formatSpec)
-                    addOption("--merge-output-format", "mp4")
-                }
-            }
-
-            updateProgress("Downloading $label…", job.title, 0)
-
-            YoutubeDL.getInstance().execute(request, job.url) { progress, _, line ->
-                val pct = progress.toInt().coerceIn(0, 100)
-                val statusText = when {
-                    line.contains("[ExtractAudio]") || line.contains("[Merger]") ->
-                        "Converting $label…"
-                    pct in 1..99 -> "Downloading $label ($pct%)"
-                    else -> "Downloading $label…"
-                }
-                updateProgress(statusText, job.title, if (pct in 1..99) pct else -1)
             }
 
             val targetExt = if (job.format == FORMAT_MP3) "mp3" else "mp4"
@@ -210,12 +257,21 @@ class DownloadService : Service() {
             statusListener?.invoke("Saved: $summary")
         } catch (e: Exception) {
             Log.e("DownloadService", "Download error", e)
-            val errMsg = (e.message ?: "Download failed").take(140)
+            val errMsg = cleanErrorMessage(e.message)
             notifyResult("$label download failed", errMsg)
             statusListener?.invoke("Download failed: $errMsg")
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    private fun cleanErrorMessage(raw: String?): String {
+        if (raw.isNullOrBlank()) return "Download failed"
+        val errorLine = raw.lines()
+            .firstOrNull { it.trim().startsWith("ERROR:", ignoreCase = true) }
+            ?: raw.lines().lastOrNull { it.isNotBlank() && !it.trim().startsWith("WARNING:", ignoreCase = true) }
+            ?: raw
+        return errorLine.trim().take(160)
     }
 
     private fun saveToDownloads(sourceFile: File, ext: String): String {
@@ -264,18 +320,33 @@ class DownloadService : Service() {
             }
             ServiceCompat.startForeground(this, PROGRESS_NOTIFICATION_ID, notification, type)
             isForegroundStarted = true
+            lastNotifyMs = SystemClock.elapsedRealtime()
+            lastNotifiedPct = progress
+            lastNotifiedTitle = title
         } else {
             notificationManager.notify(PROGRESS_NOTIFICATION_ID, notification)
         }
     }
 
-    private fun updateProgress(title: String, subtitle: String, progress: Int) {
-        if (isForegroundStarted) {
-            notificationManager.notify(
-                PROGRESS_NOTIFICATION_ID,
-                buildProgressNotification(title, subtitle, progress)
-            )
+    private fun updateProgress(title: String, subtitle: String, progress: Int, force: Boolean = false) {
+        if (!isForegroundStarted) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force &&
+            progress == lastNotifiedPct &&
+            title == lastNotifiedTitle
+        ) {
+            return
         }
+        if (!force && (now - lastNotifyMs) < NOTIFY_THROTTLE_MS) {
+            return
+        }
+        lastNotifyMs = now
+        lastNotifiedPct = progress
+        lastNotifiedTitle = title
+        notificationManager.notify(
+            PROGRESS_NOTIFICATION_ID,
+            buildProgressNotification(title, subtitle, progress)
+        )
     }
 
     private fun buildProgressNotification(title: String, subtitle: String, progress: Int) =
@@ -286,8 +357,12 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .apply {
-                if (progress in 0..100) setProgress(100, progress, false)
-                else setProgress(0, 0, true)
+                if (progress in 0..100) {
+                    setSubText("$progress%")
+                    setProgress(100, progress, false)
+                } else {
+                    setProgress(0, 0, true)
+                }
             }
             .build()
 

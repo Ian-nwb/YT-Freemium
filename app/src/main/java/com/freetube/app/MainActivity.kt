@@ -423,6 +423,8 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase() ?: ""
+                if (scheme == "intent" || scheme == "vnd.youtube") return true
                 val host = uri.host?.lowercase() ?: return false
                 val stayInApp = host.endsWith("youtube.com") ||
                     host == "youtu.be" ||

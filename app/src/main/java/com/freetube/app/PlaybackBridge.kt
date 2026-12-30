@@ -280,7 +280,31 @@ class PlaybackBridge(
 
                 function applyCssFilters() {
                     const styleId = '__ft_filters_style';
-                    let rules = '';
+                    // Always hide YouTube's "Open App" prompt in the top bar
+                    let rules =
+                        'ytm-open-app-button-renderer,' +
+                        'ytm-mobile-topbar-renderer a[href^="intent://"],' +
+                        'ytm-mobile-topbar-renderer a[href*="play.google.com"],' +
+                        'ytm-mobile-topbar-renderer a[href*="open_app"],' +
+                        'ytm-mobile-topbar-renderer button[aria-label="Open App"],' +
+                        'header a[href^="intent://"],' +
+                        '.open-app-button' +
+                        '{ display: none !important; }\n';
+
+                    // DOM fallback for dynamic "Open App" pill button in mobile topbar
+                    const topBar = document.querySelector('ytm-mobile-topbar-renderer, header, #header-bar, .mobile-topbar-header');
+                    if (topBar) {
+                        const headerControls = topBar.querySelectorAll('a, button, ytm-button-renderer, c3-material-button');
+                        for (let i = 0; i < headerControls.length; i++) {
+                            const el = headerControls[i];
+                            const txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+                            const aria = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                            if (txt === 'open app' || aria === 'open app') {
+                                el.style.display = 'none';
+                            }
+                        }
+                    }
+
                     if (window.__ftHideShorts) {
                         rules +=
                             'ytm-reel-shelf-renderer,' +

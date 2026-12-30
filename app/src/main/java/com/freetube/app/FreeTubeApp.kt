@@ -3,6 +3,7 @@ package com.freetube.app
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
@@ -18,6 +19,10 @@ class FreeTubeApp : Application() {
         const val CHANNEL_PLAYBACK = "freetube_playback"
         const val CHANNEL_DOWNLOAD = "freetube_download"
 
+        private const val PREFS_YTDL = "freetube_ytdl"
+        private const val KEY_LAST_UPDATE_MS = "last_ytdl_update_ms"
+        private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+
         @Volatile
         var isYtDlInitialized = false
             private set
@@ -27,6 +32,7 @@ class FreeTubeApp : Application() {
             private set
 
         private val initLock = Any()
+        private val updateLock = Any()
 
         fun ensureYtDlInitialized(app: Application): Boolean {
             if (isYtDlInitialized) return true
@@ -45,6 +51,35 @@ class FreeTubeApp : Application() {
                 }
             }
         }
+
+        fun hasUpdatedYtDl(context: Context): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE)
+            return prefs.getLong(KEY_LAST_UPDATE_MS, 0L) > 0L
+        }
+
+        fun ensureYtDlUpdated(app: Application, force: Boolean = false): YoutubeDL.UpdateStatus? {
+            if (!ensureYtDlInitialized(app)) return null
+            synchronized(updateLock) {
+                val prefs = app.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE)
+                val lastUpdate = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
+                val now = System.currentTimeMillis()
+                if (!force && lastUpdate > 0L && (now - lastUpdate) < UPDATE_INTERVAL_MS) {
+                    return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+                }
+                return try {
+                    val status = try {
+                        YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._NIGHTLY)
+                    } catch (_: Exception) {
+                        YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE)
+                    }
+                    prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
+                    status
+                } catch (e: Exception) {
+                    Log.e("FreeTubeApp", "Failed to update yt-dlp", e)
+                    null
+                }
+            }
+        }
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -53,7 +88,9 @@ class FreeTubeApp : Application() {
         super.onCreate()
         createNotificationChannels()
         appScope.launch {
-            ensureYtDlInitialized(this@FreeTubeApp)
+            if (ensureYtDlInitialized(this@FreeTubeApp)) {
+                ensureYtDlUpdated(this@FreeTubeApp, force = false)
+            }
         }
     }
 
