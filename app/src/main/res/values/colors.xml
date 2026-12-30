@@ -5,4 +5,5 @@
     <color name="text_primary">#F5F5F5</color>
     <color name="text_secondary">#A1A1AA</color>
     <color name="accent_crimson">#B80F2E</color>
+    <color name="surface_mini">#212121</color>
 </resources>

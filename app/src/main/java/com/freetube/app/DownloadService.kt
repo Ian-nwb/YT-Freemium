@@ -1,6 +1,7 @@
 package com.freetube.app
 
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ContentValues
 import android.content.Intent
@@ -31,6 +32,7 @@ class DownloadService : Service() {
 
     companion object {
         const val ACTION_DOWNLOAD = "com.freetube.app.ACTION_DOWNLOAD"
+        const val ACTION_CANCEL = "com.freetube.app.ACTION_CANCEL_DOWNLOAD"
         const val ACTION_UPDATE_YTDLP = "com.freetube.app.ACTION_UPDATE_YTDLP"
 
         const val EXTRA_URL = "extra_url"
@@ -67,8 +69,15 @@ class DownloadService : Service() {
     private var lastNotifiedPct = -2
     private var lastNotifiedTitle = ""
 
-    @Volatile
+    // Both are only touched on the main thread
     private var activeCount = 0
+    private var lastStartId = 0
+
+    @Volatile
+    private var currentProcessId: String? = null
+
+    @Volatile
+    private var cancelled = false
 
     override fun onCreate() {
         super.onCreate()
@@ -77,7 +86,15 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
+            ACTION_CANCEL -> {
+                cancelled = true
+                currentProcessId?.let { id ->
+                    serviceScope.launch { YoutubeDL.getInstance().destroyProcessById(id) }
+                }
+                if (activeCount == 0) stopSelf(startId)
+            }
             ACTION_DOWNLOAD -> {
                 val url = intent.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "YouTube"
@@ -127,12 +144,23 @@ class DownloadService : Service() {
     }
 
     private fun finishOneJob() {
-        activeCount = (activeCount - 1).coerceAtLeast(0)
-        if (activeCount == 0) {
-            isForegroundStarted = false
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        serviceScope.launch(Dispatchers.Main) {
+            activeCount = (activeCount - 1).coerceAtLeast(0)
+            if (activeCount == 0) {
+                isForegroundStarted = false
+                ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                // With the id, a download queued at this very moment keeps the service alive
+                stopSelf(lastStartId)
+            }
         }
+    }
+
+    /** Android 15 limits this service type to 6 hours a day and crashes apps that ignore the call. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        cancelled = true
+        currentProcessId?.let { YoutubeDL.getInstance().destroyProcessById(it) }
+        notifyResult("Downloads stopped", "Android's daily background limit was reached")
+        stopSelf()
     }
 
     private fun buildRequest(job: DownloadJob, tempDir: File): YoutubeDLRequest {
@@ -146,8 +174,10 @@ class DownloadService : Service() {
             addOption("--newline")
             addOption("--progress")
             addOption("--no-warnings")
-            addOption("--restrict-filenames")
-            addOption("-o", "${tempDir.absolutePath}/%(title).80s.%(ext)s")
+            // Keeps Filipino, Japanese, emoji etc. in names, only dropping characters storage rejects
+            addOption("--windows-filenames")
+            val name = if (job.isPlaylist) "%(playlist_index)s - %(title).150B" else "%(title).160B"
+            addOption("-o", "${tempDir.absolutePath}/$name.%(ext)s")
 
             if (job.format == FORMAT_MP3) {
                 addOption("-x")
@@ -172,7 +202,9 @@ class DownloadService : Service() {
         lastNotifiedTitle = ""
         updateProgress("Downloading $label • 0%", job.title, 0, force = true)
 
-        YoutubeDL.getInstance().execute(request, job.url) { progress, etaInSeconds, line ->
+        val processId = UUID.randomUUID().toString()
+        currentProcessId = processId
+        YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
             val parsedPct = when {
                 progress in 0f..100f -> progress.roundToInt().coerceIn(0, 100)
                 else -> PERCENT_REGEX.find(line)?.groupValues?.getOrNull(1)
@@ -198,7 +230,31 @@ class DownloadService : Service() {
         }
     }
 
+    private fun downloadWithRetry(job: DownloadJob, tempDir: File, label: String) {
+        try {
+            executeDownload(job, tempDir, label)
+        } catch (firstErr: Exception) {
+            if (cancelled) throw firstErr
+            // One private or deleted video fails the whole playlist run, but the rest did download
+            if (job.isPlaylist && finishedFiles(job, tempDir).isNotEmpty()) return
+            Log.w("DownloadService", "First attempt failed, updating yt-dlp and retrying", firstErr)
+            tempDir.listFiles()?.forEach { it.deleteRecursively() }
+            updateProgress("Updating download engine & retrying…", job.title, -1, force = true)
+            FreeTubeApp.ensureYtDlUpdated(application, force = true) ?: throw firstErr
+            executeDownload(job, tempDir, label)
+        }
+    }
+
+    private fun finishedFiles(job: DownloadJob, dir: File): List<File> {
+        val ext = if (job.format == FORMAT_MP3) "mp3" else "mp4"
+        return dir.listFiles()
+            ?.filter { it.isFile && it.extension.equals(ext, ignoreCase = true) && it.length() > 0 }
+            ?.sortedBy { it.name }
+            .orEmpty()
+    }
+
     private fun runDownload(job: DownloadJob) {
+        cancelled = false
         val label = if (job.isPlaylist) "${job.format.uppercase()} Playlist" else job.format.uppercase()
         updateProgress("Initializing $label engine…", job.title, -1, force = true)
 
@@ -217,26 +273,10 @@ class DownloadService : Service() {
 
         val tempDir = File(cacheDir, "dl_${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            try {
-                executeDownload(job, tempDir, label)
-            } catch (firstErr: Exception) {
-                Log.w("DownloadService", "First attempt failed, updating yt-dlp and retrying", firstErr)
-                tempDir.listFiles()?.forEach { it.deleteRecursively() }
-                updateProgress("Updating download engine & retrying…", job.title, -1, force = true)
-                val updated = FreeTubeApp.ensureYtDlUpdated(application, force = true)
-                if (updated != null) {
-                    executeDownload(job, tempDir, label)
-                } else {
-                    throw firstErr
-                }
-            }
+            downloadWithRetry(job, tempDir, label)
 
             val targetExt = if (job.format == FORMAT_MP3) "mp3" else "mp4"
-            val outputFiles = tempDir.listFiles()
-                ?.filter { it.isFile && it.extension.equals(targetExt, ignoreCase = true) }
-                .orEmpty()
-                .ifEmpty { tempDir.listFiles()?.filter { it.isFile }.orEmpty() }
-
+            val outputFiles = finishedFiles(job, tempDir)
             if (outputFiles.isEmpty()) {
                 throw IllegalStateException("No output file produced")
             }
@@ -256,11 +296,16 @@ class DownloadService : Service() {
             notifyResult("$label saved", summary)
             statusListener?.invoke("Saved: $summary")
         } catch (e: Exception) {
+            if (cancelled) {
+                statusListener?.invoke("Download cancelled")
+                return
+            }
             Log.e("DownloadService", "Download error", e)
             val errMsg = cleanErrorMessage(e.message)
             notifyResult("$label download failed", errMsg)
             statusListener?.invoke("Download failed: $errMsg")
         } finally {
+            currentProcessId = null
             tempDir.deleteRecursively()
         }
     }
@@ -289,9 +334,15 @@ class DownloadService : Service() {
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("Could not create MediaStore entry")
 
-            resolver.openOutputStream(uri)?.use { out ->
-                FileInputStream(sourceFile).use { input -> input.copyTo(out) }
-            } ?: throw IllegalStateException("Could not open output stream")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+                } ?: throw IllegalStateException("Could not open output stream")
+            } catch (e: Exception) {
+                // Don't leave a half-written hidden file behind when storage is full
+                resolver.delete(uri, null, null)
+                throw e
+            }
 
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -356,6 +407,16 @@ class DownloadService : Service() {
             .setContentText(subtitle)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
+            .addAction(
+                R.drawable.ic_close,
+                "Cancel",
+                PendingIntent.getService(
+                    this,
+                    0,
+                    Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .apply {
                 if (progress in 0..100) {
                     setSubText("$progress%")

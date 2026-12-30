@@ -36,6 +36,5 @@ jobs:
         run: |
           mkdir -p out && cp build.log out/ 2>/dev/null || true
           git config user.name "Ian Sianghio"; git config user.email "183614189+Ian-nwb@users.noreply.github.com"
-          (cd out && for f in *.png; do convert "$f" -resize 40% "${f%.png}.jpg"; done; mkdir -p ../png && mv *.png ../png/) || true
           git checkout --orphan tmp-emulator-out; git reset -q; git add -f out; git commit -qm "Temporary check output"
           git push -f origin tmp-emulator-out

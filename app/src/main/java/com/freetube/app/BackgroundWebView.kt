@@ -9,7 +9,7 @@ import kotlin.math.abs
 
 /**
  * Custom WebView that keeps Chromium's media renderer active when backgrounded or screen-off,
- * and supports pulling down on the top video player area to dock into the In-App Mini Player.
+ * and supports pulling the video down to dock it into the mini player.
  */
 class BackgroundWebView @JvmOverloads constructor(
     context: Context,
@@ -25,15 +25,25 @@ class BackgroundWebView @JvmOverloads constructor(
 
     var onPullDownToMiniPlayer: (() -> Unit)? = null
 
+    /** While docked the view is only a picture; touches fall through to the mini player bar. */
+    var acceptsTouch: Boolean = true
+
+    /** Bottom of the video on screen, so a pull only starts on the player itself. */
+    var playerBottomPx: Float = 0f
+
     private val density = context.resources.displayMetrics.density
-    private val minPlayerTopPx = 44f * density
-    private val maxPlayerBottomPx = 300f * density
     private val pullThresholdPx = 85f * density
 
     private var trackingPull = false
     private var pullTriggered = false
     private var startX = 0f
     private var startY = 0f
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        acceptsTouch && super.dispatchTouchEvent(event)
+
+    /** Delivers an app-generated tap even while docked. */
+    fun injectTouch(event: MotionEvent): Boolean = super.dispatchTouchEvent(event)
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (canPullDownMinimize && onPullDownToMiniPlayer != null) {
@@ -42,7 +52,7 @@ class BackgroundWebView @JvmOverloads constructor(
                     startX = event.x
                     startY = event.y
                     pullTriggered = false
-                    trackingPull = (scrollY == 0 && startY in minPlayerTopPx..maxPlayerBottomPx)
+                    trackingPull = startY <= playerBottomPx
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (trackingPull && !pullTriggered) {

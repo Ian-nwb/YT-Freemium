@@ -10,16 +10,17 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
-import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
+import android.util.Log
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,6 @@ class PlaybackService : Service() {
         const val ACTION_FORWARD_10 = "com.freetube.app.ACTION_FORWARD_10"
         const val ACTION_STOP = "com.freetube.app.ACTION_STOP"
         const val ACTION_SET_SLEEP_TIMER = "com.freetube.app.ACTION_SET_SLEEP_TIMER"
-        const val ACTION_VIDEO_ENDED = "com.freetube.app.ACTION_VIDEO_ENDED"
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_URL = "extra_url"
@@ -68,6 +68,36 @@ class PlaybackService : Service() {
 
         @Volatile
         var sleepOnTrackEnd: Boolean = false
+
+        @Volatile
+        private var instance: PlaybackService? = null
+
+        /**
+         * Sends a playback update. A running service is updated directly: Android 12+ throws when
+         * startForegroundService is called from the background, so only the first start uses it.
+         */
+        fun push(context: Context, intent: Intent, playing: Boolean) {
+            val running = instance
+            if (running != null && running.isForegroundStarted) {
+                running.handleCommand(intent)
+            } else if (playing) {
+                try {
+                    ContextCompat.startForegroundService(context, intent)
+                } catch (e: Exception) {
+                    Log.w("PlaybackService", "Could not start playback service", e)
+                }
+            }
+        }
+
+        /** The player was closed: drop the notification, but keep a running sleep timer. */
+        fun release() {
+            instance?.endPlayback()
+        }
+
+        fun clearSleepAtTrackEnd() {
+            sleepOnTrackEnd = false
+            instance?.let { if (it.isForegroundStarted) it.showOrUpdateNotification() }
+        }
 
         fun getSleepTimerLabel(): String {
             if (sleepOnTrackEnd) return "End of track"
@@ -105,6 +135,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FreeTube::PlaybackWakeLock")
 
@@ -152,6 +183,11 @@ class PlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        handleCommand(intent)
+        return START_NOT_STICKY
+    }
+
+    private fun handleCommand(intent: Intent?) {
         when (intent?.action) {
             ACTION_UPDATE -> {
                 val newTitle = intent.getStringExtra(EXTRA_TITLE) ?: currentTitle
@@ -174,6 +210,9 @@ class PlaybackService : Service() {
                 val videoId = extractVideoId(newUrl)
                 if (videoId != null && videoId != currentVideoId) {
                     currentVideoId = videoId
+                    // Don't show the previous video's art or length while the new ones load
+                    currentArtwork = null
+                    currentDurationMs = newDur.coerceAtLeast(0L)
                     loadThumbnailAsync(videoId)
                 }
 
@@ -185,14 +224,6 @@ class PlaybackService : Service() {
                 configureSleepTimer(intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0))
                 if (isForegroundStarted) showOrUpdateNotification()
             }
-            ACTION_VIDEO_ENDED -> {
-                if (sleepOnTrackEnd) {
-                    sleepOnTrackEnd = false
-                    sleepTimerEndMs = 0L
-                    mediaCommandListener?.invoke(ACTION_PAUSE)
-                    if (isForegroundStarted) showOrUpdateNotification()
-                }
-            }
             ACTION_PLAY, ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV,
             ACTION_REWIND_10, ACTION_FORWARD_10 -> {
                 mediaCommandListener?.invoke(intent.action!!)
@@ -202,7 +233,6 @@ class PlaybackService : Service() {
                 stopPlaybackService()
             }
         }
-        return START_NOT_STICKY
     }
 
     private fun configureSleepTimer(minutes: Int) {
@@ -231,20 +261,7 @@ class PlaybackService : Service() {
         }
     }
 
-    private fun extractVideoId(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        return try {
-            val uri = Uri.parse(url)
-            val v = uri.getQueryParameter("v")
-            if (!v.isNullOrBlank()) return v
-            val segments = uri.pathSegments
-            if (segments.size >= 2 && segments[0] == "shorts") return segments[1]
-            if (uri.host == "youtu.be" && segments.isNotEmpty()) return segments[0]
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun extractVideoId(url: String?): String? = YouTubeUrls.videoId(url)
 
     private fun loadThumbnailAsync(videoId: String) {
         artworkJob?.cancel()
@@ -387,6 +404,17 @@ class PlaybackService : Service() {
         }
     }
 
+    private fun endPlayback() {
+        if (sleepTimerEndMs <= System.currentTimeMillis()) {
+            stopPlaybackService()
+            return
+        }
+        isPlaying = false
+        updateLocks(false)
+        isForegroundStarted = false
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    }
+
     private fun stopPlaybackService() {
         sleepJob?.cancel()
         sleepOnTrackEnd = false
@@ -399,6 +427,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (instance === this) instance = null
         serviceScope.cancel()
         sleepOnTrackEnd = false
         sleepTimerEndMs = 0L

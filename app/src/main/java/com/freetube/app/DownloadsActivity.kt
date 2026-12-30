@@ -175,6 +175,8 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     private fun playItem(item: DownloadedItem) {
+        // Don't play over a video that is still running in the background
+        PlaybackService.mediaCommandListener?.invoke(PlaybackService.ACTION_PAUSE)
         if (item.isAudio) {
             stopVideo()
             stopAudio()
@@ -232,10 +234,11 @@ class DownloadsActivity : AppCompatActivity() {
             .setTitle("Delete file?")
             .setMessage(item.name)
             .setPositiveButton("Delete") { _, _ ->
-                val deleted = if (item.file != null) {
-                    item.file.delete()
-                } else {
-                    contentResolver.delete(item.uri, null, null) > 0
+                val deleted = try {
+                    item.file?.delete() ?: (contentResolver.delete(item.uri, null, null) > 0)
+                } catch (_: SecurityException) {
+                    // Files saved by an earlier install belong to it, not to us
+                    false
                 }
                 if (deleted) loadDownloads()
                 else Toast.makeText(this, "Could not delete file", Toast.LENGTH_SHORT).show()
