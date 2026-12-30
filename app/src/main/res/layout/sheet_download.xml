@@ -145,11 +145,20 @@
                 app:chipIconTint="@color/text_primary" />
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chipInAppMini"
+                style="@style/Widget.Material3.Chip.Assist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="In-App Mini"
+                app:chipIcon="@drawable/ic_video"
+                app:chipIconTint="@color/text_primary" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chipMiniPlayer"
                 style="@style/Widget.Material3.Chip.Assist"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Mini Player"
+                android:text="Pop-out PiP"
                 app:chipIcon="@drawable/ic_video"
                 app:chipIconTint="@color/text_primary" />
 

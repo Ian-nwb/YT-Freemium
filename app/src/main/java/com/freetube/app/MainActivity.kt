@@ -21,9 +21,11 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -51,6 +53,13 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: BackgroundWebView
+    private lateinit var browseWebView: WebView
+    private lateinit var miniPlayerBar: LinearLayout
+    private lateinit var miniTextArea: LinearLayout
+    private lateinit var tvMiniTitle: TextView
+    private lateinit var btnMiniPlayPause: ImageButton
+    private lateinit var btnMiniClose: ImageButton
+    private lateinit var miniVideoTapTarget: View
     private lateinit var fullscreenContainer: FullscreenGestureLayout
     private lateinit var tvGestureHud: TextView
     private lateinit var btnFullscreenLock: ImageButton
@@ -90,6 +99,8 @@ class MainActivity : AppCompatActivity() {
     private var serviceStarted: Boolean = false
     private var isTouchLocked: Boolean = false
     private var isWebFullscreen: Boolean = false
+    private var isInAppMiniPlayer: Boolean = false
+    private var browseLoaded: Boolean = false
 
     private var playbackMode: String = MODE_NORMAL
     private var defaultQuality: String = QUALITY_AUTO
@@ -123,6 +134,13 @@ class MainActivity : AppCompatActivity() {
         audioManager = getSystemService(AudioManager::class.java)
         powerManager = getSystemService(PowerManager::class.java)
         webView = findViewById(R.id.webView)
+        browseWebView = findViewById(R.id.browseWebView)
+        miniPlayerBar = findViewById(R.id.miniPlayerBar)
+        miniTextArea = findViewById(R.id.miniTextArea)
+        tvMiniTitle = findViewById(R.id.tvMiniTitle)
+        btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
+        btnMiniClose = findViewById(R.id.btnMiniClose)
+        miniVideoTapTarget = findViewById(R.id.miniVideoTapTarget)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         tvGestureHud = findViewById(R.id.tvGestureHud)
         btnFullscreenLock = findViewById(R.id.btnFullscreenLock)
@@ -141,6 +159,8 @@ class MainActivity : AppCompatActivity() {
         loadPreferences()
         requestRuntimePermissions()
         setupWebView()
+        setupBrowseWebView()
+        setupMiniPlayer()
         setupFullscreenGestures()
         setupTouchLock()
         setupControls()
@@ -212,7 +232,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         extractIncomingUrl(intent)?.let { url ->
-            webView.loadUrl(url)
+            exitInAppMiniPlayer(loadNewUrl = url)
         }
     }
 
@@ -333,19 +353,185 @@ class MainActivity : AppCompatActivity() {
         updateFloatingControlsVisibility()
     }
 
+    private fun dpToPx(dp: Int): Int =
+        (dp * resources.displayMetrics.density).roundToInt()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupBrowseWebView() {
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(browseWebView, true)
+        }
+
+        browseWebView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+
+        browseWebView.addJavascriptInterface(
+            object {
+                @JavascriptInterface
+                fun onVideoSelected(url: String) {
+                    runOnUiThread {
+                        if (url.startsWith("https://") || url.startsWith("http://")) {
+                            exitInAppMiniPlayer(loadNewUrl = url)
+                        }
+                    }
+                }
+            },
+            "FreeTubeBrowse"
+        )
+
+        browseWebView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return false
+                val scheme = uri.scheme?.lowercase() ?: ""
+                if (scheme == "intent" || scheme == "vnd.youtube") return true
+                val urlStr = uri.toString()
+                if (isVideoUrl(urlStr)) {
+                    exitInAppMiniPlayer(loadNewUrl = urlStr)
+                    return true
+                }
+                val host = uri.host?.lowercase() ?: return false
+                val stayInApp = host.endsWith("youtube.com") ||
+                    host == "youtu.be" ||
+                    host.endsWith("google.com") ||
+                    host.endsWith("gstatic.com")
+                if (stayInApp) return false
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                injectBrowseScripts()
+            }
+        }
+    }
+
+    private fun injectBrowseScripts() {
+        browseWebView.evaluateJavascript(PlaybackBridge.buildBrowseFilterJs(hideShortsEnabled), null)
+        browseWebView.evaluateJavascript(BROWSE_INTERCEPT_JS, null)
+    }
+
+    private fun setupMiniPlayer() {
+        webView.onPullDownToMiniPlayer = {
+            if (!isInAppMiniPlayer && isVideoUrl(currentUrl)) {
+                enterInAppMiniPlayer()
+            }
+        }
+
+        miniTextArea.setOnClickListener { exitInAppMiniPlayer() }
+        miniVideoTapTarget.setOnClickListener { exitInAppMiniPlayer() }
+
+        btnMiniPlayPause.setOnClickListener {
+            webView.evaluateJavascript("window.__ftToggle && window.__ftToggle();", null)
+        }
+
+        btnMiniClose.setOnClickListener {
+            closeInAppMiniPlayer()
+        }
+    }
+
+    private fun enterInAppMiniPlayer() {
+        if (isInAppMiniPlayer || !isVideoUrl(currentUrl) || customView != null) return
+        isInAppMiniPlayer = true
+
+        if (!browseLoaded) {
+            browseLoaded = true
+            browseWebView.loadUrl(HOME_URL)
+        } else {
+            injectBrowseScripts()
+        }
+
+        browseWebView.visibility = View.VISIBLE
+        miniPlayerBar.visibility = View.VISIBLE
+        miniVideoTapTarget.visibility = View.VISIBLE
+        tvMiniTitle.text = currentTitle
+        btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+
+        val params = FrameLayout.LayoutParams(dpToPx(128), dpToPx(72), Gravity.BOTTOM or Gravity.START)
+        webView.layoutParams = params
+        webView.evaluateJavascript("window.__ftSetMiniPlayer && window.__ftSetMiniPlayer(true);", null)
+        updateFloatingControlsVisibility()
+    }
+
+    private fun exitInAppMiniPlayer(loadNewUrl: String? = null) {
+        if (!isInAppMiniPlayer) {
+            if (loadNewUrl != null) webView.loadUrl(loadNewUrl)
+            return
+        }
+        isInAppMiniPlayer = false
+
+        webView.evaluateJavascript("window.__ftSetMiniPlayer && window.__ftSetMiniPlayer(false);", null)
+        val params = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        webView.layoutParams = params
+
+        miniVideoTapTarget.visibility = View.GONE
+        miniPlayerBar.visibility = View.GONE
+        browseWebView.visibility = View.GONE
+
+        if (loadNewUrl != null) {
+            webView.loadUrl(loadNewUrl)
+        }
+        updateFloatingControlsVisibility()
+    }
+
+    private fun closeInAppMiniPlayer() {
+        val browseUrl = browseWebView.url
+        webView.evaluateJavascript("window.__ftPause && window.__ftPause();", null)
+        exitInAppMiniPlayer(
+            loadNewUrl = if (!browseUrl.isNullOrBlank() && browseUrl.startsWith("https://")) browseUrl else HOME_URL
+        )
+    }
+
+    private fun updateMiniPlayerUi() {
+        if (isInAppMiniPlayer) {
+            tvMiniTitle.text = currentTitle
+            btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        }
+    }
+
     private fun isFullscreenNow(): Boolean {
         val landscapeVideo =
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                isVideoUrl(currentUrl)
+                isVideoUrl(currentUrl) && !isInAppMiniPlayer
         return customView != null || isWebFullscreen || landscapeVideo
     }
 
     private fun updateFloatingControlsVisibility() {
         val fs = isFullscreenNow()
+        webView.canPullDownMinimize = isVideoUrl(currentUrl) &&
+            !isInAppMiniPlayer &&
+            !fs &&
+            !isInPictureInPictureMode &&
+            !isTouchLocked
+
         if (fs || isInPictureInPictureMode || isTouchLocked) {
             fabDownload.visibility = View.GONE
             tvModeBadge.visibility = View.GONE
         } else {
+            val fabLp = fabDownload.layoutParams as FrameLayout.LayoutParams
+            val targetBottom = dpToPx(if (isInAppMiniPlayer) 88 else 72)
+            if (fabLp.bottomMargin != targetBottom) {
+                fabLp.bottomMargin = targetBottom
+                fabDownload.layoutParams = fabLp
+            }
             fabDownload.visibility = View.VISIBLE
             updateModeBadge()
         }
@@ -381,6 +567,7 @@ class MainActivity : AppCompatActivity() {
                     webView.keepActive = playing
                     currentTitle = title
                     currentUrl = url
+                    updateMiniPlayerUi()
                     if (playing || serviceStarted) {
                         syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
                     }
@@ -390,6 +577,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     currentUrl = url
                     currentTitle = title
+                    updateMiniPlayerUi()
                     updateFloatingControlsVisibility()
                 }
             },
@@ -621,6 +809,7 @@ class MainActivity : AppCompatActivity() {
         val chipGroupMode = view.findViewById<ChipGroup>(R.id.chipGroupMode)
         val chipGroupDefaultQuality = view.findViewById<ChipGroup>(R.id.chipGroupDefaultQuality)
         val chipTouchLock = view.findViewById<Chip>(R.id.chipTouchLock)
+        val chipInAppMini = view.findViewById<Chip>(R.id.chipInAppMini)
         val chipMiniPlayer = view.findViewById<Chip>(R.id.chipMiniPlayer)
         val chipScreenLockFeature = view.findViewById<Chip>(R.id.chipScreenLockFeature)
         val chipSwipeGestures = view.findViewById<Chip>(R.id.chipSwipeGestures)
@@ -706,6 +895,12 @@ class MainActivity : AppCompatActivity() {
         chipTouchLock.setOnClickListener {
             dialog.dismiss()
             enableTouchLock()
+        }
+
+        chipInAppMini.visibility = if (isVideoUrl(currentUrl) && !isInAppMiniPlayer) View.VISIBLE else View.GONE
+        chipInAppMini.setOnClickListener {
+            dialog.dismiss()
+            enterInAppMiniPlayer()
         }
 
         chipMiniPlayer.setOnClickListener {
@@ -1075,6 +1270,8 @@ class MainActivity : AppCompatActivity() {
                         uiHandler.postDelayed(hideUnlockBtnRunnable, 2500)
                     }
                     customView != null -> webView.webChromeClient?.onHideCustomView()
+                    isInAppMiniPlayer && browseWebView.canGoBack() -> browseWebView.goBack()
+                    isInAppMiniPlayer -> exitInAppMiniPlayer()
                     webView.canGoBack() -> webView.goBack()
                     else -> moveTaskToBack(true)
                 }
@@ -1099,6 +1296,7 @@ class MainActivity : AppCompatActivity() {
         DownloadService.statusListener = null
         if (isFinishing) {
             stopService(Intent(this, PlaybackService::class.java))
+            browseWebView.destroy()
             webView.destroy()
         }
         super.onDestroy()
@@ -1107,6 +1305,30 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val HOME_URL = "https://m.youtube.com"
         private val URL_REGEX = Regex("""https?://\S+""")
+
+        private val BROWSE_INTERCEPT_JS = """
+            (function() {
+                if (window.__ftBrowseIntercepted) return;
+                window.__ftBrowseIntercepted = true;
+                document.addEventListener('click', function(e) {
+                    var target = e.target;
+                    while (target && target.tagName !== 'A') {
+                        target = target.parentElement;
+                    }
+                    if (!target || !target.href) return;
+                    try {
+                        var u = new URL(target.href, location.origin);
+                        if (u.pathname.indexOf('/watch') === 0 || u.pathname.indexOf('/shorts/') === 0) {
+                            e.preventDefault();
+                            e.stopImmediatePropagation();
+                            if (window.FreeTubeBrowse) {
+                                window.FreeTubeBrowse.onVideoSelected(u.href);
+                            }
+                        }
+                    } catch (err) {}
+                }, true);
+            })();
+        """.trimIndent()
 
         private const val PREFS_NAME = "freetube_prefs"
         private const val KEY_PLAYBACK_MODE = "playback_mode"

@@ -341,6 +341,26 @@ class PlaybackBridge(
                             '{ display: none !important; }\n';
                     }
 
+                    // Mini-player docked mode: display only the live 16:9 video edge-to-edge
+                    rules +=
+                        'html.__ft_mini_player, html.__ft_mini_player body { overflow: hidden !important; background: #000 !important; }\n' +
+                        'html.__ft_mini_player ytm-mobile-topbar-renderer,' +
+                        'html.__ft_mini_player header,' +
+                        'html.__ft_mini_player #header-bar,' +
+                        'html.__ft_mini_player ytm-single-column-watch-next-results-renderer,' +
+                        'html.__ft_mini_player ytm-pivot-bar-renderer,' +
+                        'html.__ft_mini_player .player-controls-content,' +
+                        'html.__ft_mini_player .ytp-chrome-top,' +
+                        'html.__ft_mini_player .ytp-chrome-bottom' +
+                        '{ display: none !important; }\n' +
+                        'html.__ft_mini_player #player-container-id,' +
+                        'html.__ft_mini_player #player,' +
+                        'html.__ft_mini_player .player-container,' +
+                        'html.__ft_mini_player #movie_player' +
+                        '{ position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; z-index: 99999 !important; background: #000 !important; }\n' +
+                        'html.__ft_mini_player video' +
+                        '{ width: 100% !important; height: 100% !important; object-fit: cover !important; left: 0 !important; top: 0 !important; }\n';
+
                     let styleEl = document.getElementById(styleId);
                     if (!rules) {
                         if (styleEl) styleEl.remove();
@@ -381,35 +401,59 @@ class PlaybackBridge(
                     }
                 }
 
+                let lastQualityKey = '';
+
                 function applySettingsToVideo() {
                     const mode = window.__ftMode || 'normal';
                     const v = document.querySelector('video');
                     const player = getPlayer();
+                    const isAd = Boolean(player && player.classList && player.classList.contains('ad-showing'));
 
                     if (v) {
-                        v.loop = Boolean(window.__ftLoop);
-                        const targetSpeed = Number(window.__ftSpeed) || 1.0;
+                        v.loop = !isAd && Boolean(window.__ftLoop);
+                        const targetSpeed = isAd ? 1.0 : (Number(window.__ftSpeed) || 1.0);
                         if (Math.abs(v.playbackRate - targetSpeed) > 0.01) {
                             try { v.playbackRate = targetSpeed; } catch (e) {}
                         }
                     }
 
+                    let desiredQuality = window.__ftQuality || 'auto';
                     if (mode === 'audio_only') {
                         if (v) v.muted = false;
                         ensureAudioOverlay(true);
-                        setPlayerQuality(player, 'tiny');
+                        desiredQuality = 'tiny';
                     } else if (mode === 'video_only') {
                         ensureAudioOverlay(false);
                         if (v) v.muted = true;
-                        setPlayerQuality(player, 'medium');
+                        desiredQuality = 'medium';
                     } else {
                         ensureAudioOverlay(false);
                         if (v) v.muted = false;
-                        setPlayerQuality(player, window.__ftQuality || 'auto');
+                    }
+
+                    // Only change player quality when mode/quality/URL changes and never during an ad
+                    if (player && !isAd) {
+                        const qKey = mode + '|' + desiredQuality + '|' + location.href;
+                        if (qKey !== lastQualityKey) {
+                            lastQualityKey = qKey;
+                            if (desiredQuality !== 'auto' || mode === 'normal') {
+                                setPlayerQuality(player, desiredQuality);
+                            }
+                        }
                     }
 
                     applyCssFilters();
                 }
+
+                window.__ftSetMiniPlayer = function(enabled) {
+                    if (enabled) {
+                        document.documentElement.classList.add('__ft_mini_player');
+                        window.scrollTo(0, 0);
+                    } else {
+                        document.documentElement.classList.remove('__ft_mini_player');
+                    }
+                    applyCssFilters();
+                };
 
                 let lastSkipTapMs = 0;
 
@@ -793,6 +837,37 @@ class PlaybackBridge(
                     }
                     history.back();
                 };
+            })();
+        """.trimIndent()
+
+        fun buildBrowseFilterJs(hideShorts: Boolean): String = """
+            (function() {
+                var styleId = '__ft_browse_style';
+                var rules =
+                    'ytm-open-app-button-renderer,' +
+                    'ytm-mobile-topbar-renderer a[href^="intent://"],' +
+                    'ytm-mobile-topbar-renderer a[href*="play.google.com"],' +
+                    'ytm-mobile-topbar-renderer a[href*="open_app"],' +
+                    'ytm-mobile-topbar-renderer button[aria-label="Open App"],' +
+                    'header a[href^="intent://"],' +
+                    '.open-app-button { display: none !important; }\n';
+                if ($hideShorts) {
+                    rules +=
+                        'ytm-reel-shelf-renderer,' +
+                        'ytm-shorts-lockup-view-model,' +
+                        'ytm-pivot-bar-item-renderer:has(.pivot-shorts),' +
+                        'ytm-pivot-bar-item-renderer:has(a[href*="/shorts"]),' +
+                        'ytm-rich-section-renderer:has(ytm-reel-shelf-renderer),' +
+                        'ytm-rich-item-renderer:has(a[href^="/shorts/"]),' +
+                        'ytm-video-with-context-renderer:has(a[href^="/shorts/"]) { display: none !important; }\n';
+                }
+                var el = document.getElementById(styleId);
+                if (!el) {
+                    el = document.createElement('style');
+                    el.id = styleId;
+                    (document.head || document.documentElement).appendChild(el);
+                }
+                el.textContent = rules;
             })();
         """.trimIndent()
     }

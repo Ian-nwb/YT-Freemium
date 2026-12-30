@@ -9,8 +9,6 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -85,9 +83,6 @@ class PlaybackService : Service() {
     private var artworkJob: Job? = null
 
     private lateinit var mediaSession: MediaSessionCompat
-    private lateinit var audioManager: AudioManager
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var hasAudioFocus: Boolean = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -100,16 +95,6 @@ class PlaybackService : Service() {
     private var currentSpeed: Float = 1.0f
     private var isForegroundStarted: Boolean = false
 
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                hasAudioFocus = false
-                mediaCommandListener?.invoke(ACTION_PAUSE)
-            }
-        }
-    }
-
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
@@ -120,7 +105,6 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        audioManager = getSystemService(AudioManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FreeTube::PlaybackWakeLock")
 
@@ -135,12 +119,12 @@ class PlaybackService : Service() {
             setReferenceCounted(false)
         }
 
+        // NOTE: Do NOT request a separate AudioFocusRequest here — Chromium's WebView already
+        // manages AudioFocus natively for <video>; a competing request causes an AudioFocus
+        // ping-pong loop that pauses playback and ads.
         mediaSession = MediaSessionCompat(this, "FreeTubeSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() {
-                    requestAudioFocus()
-                    mediaCommandListener?.invoke(ACTION_PLAY)
-                }
+                override fun onPlay() { mediaCommandListener?.invoke(ACTION_PLAY) }
                 override fun onPause() { mediaCommandListener?.invoke(ACTION_PAUSE) }
                 override fun onSkipToNext() { mediaCommandListener?.invoke(ACTION_NEXT) }
                 override fun onSkipToPrevious() { mediaCommandListener?.invoke(ACTION_PREV) }
@@ -165,29 +149,6 @@ class PlaybackService : Service() {
         } else {
             registerReceiver(becomingNoisyReceiver, noisyFilter)
         }
-    }
-
-    private fun requestAudioFocus() {
-        if (hasAudioFocus) return
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(attrs)
-            .setOnAudioFocusChangeListener(audioFocusChangeListener)
-            .build()
-        audioFocusRequest = req
-        val res = audioManager.requestAudioFocus(req)
-        hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-    }
-
-    private fun abandonAudioFocus() {
-        audioFocusRequest?.let {
-            audioManager.abandonAudioFocusRequest(it)
-        }
-        audioFocusRequest = null
-        hasAudioFocus = false
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -216,9 +177,6 @@ class PlaybackService : Service() {
                     loadThumbnailAsync(videoId)
                 }
 
-                if (isPlaying) {
-                    requestAudioFocus()
-                }
                 updateLocks(isPlaying)
                 updateMediaSession()
                 if (notificationChanged) showOrUpdateNotification()
@@ -235,11 +193,7 @@ class PlaybackService : Service() {
                     if (isForegroundStarted) showOrUpdateNotification()
                 }
             }
-            ACTION_PLAY -> {
-                requestAudioFocus()
-                mediaCommandListener?.invoke(ACTION_PLAY)
-            }
-            ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV,
+            ACTION_PLAY, ACTION_PAUSE, ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV,
             ACTION_REWIND_10, ACTION_FORWARD_10 -> {
                 mediaCommandListener?.invoke(intent.action!!)
             }
@@ -437,7 +391,6 @@ class PlaybackService : Service() {
         sleepJob?.cancel()
         sleepOnTrackEnd = false
         sleepTimerEndMs = 0L
-        abandonAudioFocus()
         updateLocks(false)
         isForegroundStarted = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -449,7 +402,6 @@ class PlaybackService : Service() {
         serviceScope.cancel()
         sleepOnTrackEnd = false
         sleepTimerEndMs = 0L
-        abandonAudioFocus()
         updateLocks(false)
         try { unregisterReceiver(becomingNoisyReceiver) } catch (_: Exception) {}
         mediaSession.isActive = false
