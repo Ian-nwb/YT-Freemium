@@ -445,14 +445,15 @@ class PlaybackBridge(
                     applyCssFilters();
                 }
 
-                window.__ftSetMiniPlayer = function(enabled) {
-                    if (enabled) {
-                        document.documentElement.classList.add('__ft_mini_player');
-                        window.scrollTo(0, 0);
-                    } else {
-                        document.documentElement.classList.remove('__ft_mini_player');
+                window.__ftResetPullTouch = function() {
+                    lastUserTouchMs = 0;
+                    autoResumeTimestamps = [];
+                    if (!window.__ftUserPaused) {
+                        const v = document.querySelector('video');
+                        if (v && v.paused && !v.ended) {
+                            v.play().catch(function(){});
+                        }
                     }
-                    applyCssFilters();
                 };
 
                 let lastSkipTapMs = 0;
@@ -842,6 +843,20 @@ class PlaybackBridge(
 
         fun buildBrowseFilterJs(hideShorts: Boolean): String = """
             (function() {
+                // Prevent browseWebView inline video previews from stealing Chromium media focus
+                if (!window.__ftBrowseMediaBlocked) {
+                    window.__ftBrowseMediaBlocked = true;
+                    try {
+                        HTMLMediaElement.prototype.play = function() {
+                            try { this.pause(); } catch (e) {}
+                            return Promise.resolve();
+                        };
+                    } catch (e) {}
+                }
+                document.querySelectorAll('video, audio').forEach(function(m) {
+                    try { m.pause(); m.removeAttribute('src'); } catch (e) {}
+                });
+
                 var styleId = '__ft_browse_style';
                 var rules =
                     'ytm-open-app-button-renderer,' +
@@ -850,7 +865,10 @@ class PlaybackBridge(
                     'ytm-mobile-topbar-renderer a[href*="open_app"],' +
                     'ytm-mobile-topbar-renderer button[aria-label="Open App"],' +
                     'header a[href^="intent://"],' +
-                    '.open-app-button { display: none !important; }\n';
+                    '.open-app-button,' +
+                    'ytm-video-preview-renderer,' +
+                    'ytm-inline-playback-renderer video' +
+                    '{ display: none !important; }\n';
                 if ($hideShorts) {
                     rules +=
                         'ytm-reel-shelf-renderer,' +

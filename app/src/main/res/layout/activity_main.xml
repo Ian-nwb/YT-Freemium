@@ -7,37 +7,56 @@
     android:background="@color/bg_dark"
     android:fitsSystemWindows="true">
 
-    <!-- Secondary browse WebView shown behind the docked In-App Mini Player -->
+    <!-- Primary Player WebView (always stays full-size so YouTube/Chromium never pauses on resize) -->
+    <com.freetube.app.BackgroundWebView
+        android:id="@+id/webView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg_dark" />
+
+    <!-- Secondary browse WebView layered cleanly above player when in In-App Mini Player mode -->
     <WebView
         android:id="@+id/browseWebView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginBottom="72dp"
         android:background="@color/bg_dark"
+        android:elevation="4dp"
         android:visibility="gone" />
 
-    <!-- Docked In-App Mini Player Bar (live video sits in the left 128dp slot) -->
+    <!-- Docked In-App Mini Player Bar -->
     <LinearLayout
         android:id="@+id/miniPlayerBar"
         android:layout_width="match_parent"
         android:layout_height="72dp"
         android:layout_gravity="bottom"
         android:background="@color/surface_dark"
+        android:clickable="true"
         android:elevation="6dp"
+        android:focusable="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="136dp"
+        android:paddingStart="6dp"
         android:paddingEnd="8dp"
         android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/ivMiniThumb"
+            android:layout_width="112dp"
+            android:layout_height="62dp"
+            android:background="#000000"
+            android:contentDescription="Video thumbnail"
+            android:scaleType="centerCrop" />
 
         <LinearLayout
             android:id="@+id/miniTextArea"
             android:layout_width="0dp"
             android:layout_height="match_parent"
+            android:layout_marginStart="10dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:orientation="vertical"
-            android:paddingEnd="6dp">
+            android:paddingEnd="4dp">
 
             <TextView
                 android:id="@+id/tvMiniTitle"
@@ -51,10 +70,11 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tvMiniSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Tap to expand"
+                android:text="Playing • Tap to expand"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -77,26 +97,6 @@
             android:src="@drawable/ic_close"
             app:tint="@color/text_secondary" />
     </LinearLayout>
-
-    <!-- Primary Player WebView (resizes smoothly into bottom-left 128dp x 72dp in Mini Player mode) -->
-    <com.freetube.app.BackgroundWebView
-        android:id="@+id/webView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/bg_dark"
-        android:elevation="8dp" />
-
-    <!-- Click shield over the mini video preview so tapping expands back to full watch view -->
-    <View
-        android:id="@+id/miniVideoTapTarget"
-        android:layout_width="128dp"
-        android:layout_height="72dp"
-        android:layout_gravity="bottom|start"
-        android:background="@android:color/transparent"
-        android:clickable="true"
-        android:elevation="9dp"
-        android:focusable="true"
-        android:visibility="gone" />
 
     <com.freetube.app.FullscreenGestureLayout
         android:id="@+id/fullscreenContainer"

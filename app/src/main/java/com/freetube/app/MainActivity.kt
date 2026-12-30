@@ -11,6 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -21,7 +22,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
@@ -33,9 +33,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -55,11 +59,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: BackgroundWebView
     private lateinit var browseWebView: WebView
     private lateinit var miniPlayerBar: LinearLayout
+    private lateinit var ivMiniThumb: ImageView
     private lateinit var miniTextArea: LinearLayout
     private lateinit var tvMiniTitle: TextView
+    private lateinit var tvMiniSubtitle: TextView
     private lateinit var btnMiniPlayPause: ImageButton
     private lateinit var btnMiniClose: ImageButton
-    private lateinit var miniVideoTapTarget: View
     private lateinit var fullscreenContainer: FullscreenGestureLayout
     private lateinit var tvGestureHud: TextView
     private lateinit var btnFullscreenLock: ImageButton
@@ -71,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var audioManager: AudioManager
     private lateinit var powerManager: PowerManager
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val thumbExecutor = Executors.newSingleThreadExecutor()
     private val hideHudRunnable = Runnable { tvGestureHud.visibility = View.GONE }
     private val hideUnlockBtnRunnable = Runnable { btnUnlockTouch.visibility = View.GONE }
 
@@ -101,6 +107,7 @@ class MainActivity : AppCompatActivity() {
     private var isWebFullscreen: Boolean = false
     private var isInAppMiniPlayer: Boolean = false
     private var browseLoaded: Boolean = false
+    private var lastMiniThumbVideoId: String? = null
 
     private var playbackMode: String = MODE_NORMAL
     private var defaultQuality: String = QUALITY_AUTO
@@ -136,11 +143,12 @@ class MainActivity : AppCompatActivity() {
         webView = findViewById(R.id.webView)
         browseWebView = findViewById(R.id.browseWebView)
         miniPlayerBar = findViewById(R.id.miniPlayerBar)
+        ivMiniThumb = findViewById(R.id.ivMiniThumb)
         miniTextArea = findViewById(R.id.miniTextArea)
         tvMiniTitle = findViewById(R.id.tvMiniTitle)
+        tvMiniSubtitle = findViewById(R.id.tvMiniSubtitle)
         btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
         btnMiniClose = findViewById(R.id.btnMiniClose)
-        miniVideoTapTarget = findViewById(R.id.miniVideoTapTarget)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         tvGestureHud = findViewById(R.id.tvGestureHud)
         btnFullscreenLock = findViewById(R.id.btnFullscreenLock)
@@ -414,6 +422,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                injectBrowseScripts()
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 injectBrowseScripts()
@@ -433,10 +446,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        miniPlayerBar.setOnClickListener { exitInAppMiniPlayer() }
         miniTextArea.setOnClickListener { exitInAppMiniPlayer() }
-        miniVideoTapTarget.setOnClickListener { exitInAppMiniPlayer() }
+        ivMiniThumb.setOnClickListener { exitInAppMiniPlayer() }
 
         btnMiniPlayPause.setOnClickListener {
+            webView.onResume()
+            webView.resumeTimers()
             webView.evaluateJavascript("window.__ftToggle && window.__ftToggle();", null)
         }
 
@@ -449,6 +465,12 @@ class MainActivity : AppCompatActivity() {
         if (isInAppMiniPlayer || !isVideoUrl(currentUrl) || customView != null) return
         isInAppMiniPlayer = true
 
+        // Keep webView full-size (never resize!) so Chromium & YouTube never pause or shrink the video
+        webView.keepActive = isPlaying
+        webView.onResume()
+        webView.resumeTimers()
+        webView.evaluateJavascript("window.__ftResetPullTouch && window.__ftResetPullTouch();", null)
+
         if (!browseLoaded) {
             browseLoaded = true
             browseWebView.loadUrl(HOME_URL)
@@ -458,13 +480,7 @@ class MainActivity : AppCompatActivity() {
 
         browseWebView.visibility = View.VISIBLE
         miniPlayerBar.visibility = View.VISIBLE
-        miniVideoTapTarget.visibility = View.VISIBLE
-        tvMiniTitle.text = currentTitle
-        btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
-
-        val params = FrameLayout.LayoutParams(dpToPx(128), dpToPx(72), Gravity.BOTTOM or Gravity.START)
-        webView.layoutParams = params
-        webView.evaluateJavascript("window.__ftSetMiniPlayer && window.__ftSetMiniPlayer(true);", null)
+        updateMiniPlayerUi()
         updateFloatingControlsVisibility()
     }
 
@@ -475,16 +491,9 @@ class MainActivity : AppCompatActivity() {
         }
         isInAppMiniPlayer = false
 
-        webView.evaluateJavascript("window.__ftSetMiniPlayer && window.__ftSetMiniPlayer(false);", null)
-        val params = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        )
-        webView.layoutParams = params
-
-        miniVideoTapTarget.visibility = View.GONE
         miniPlayerBar.visibility = View.GONE
         browseWebView.visibility = View.GONE
+        webView.requestFocus()
 
         if (loadNewUrl != null) {
             webView.loadUrl(loadNewUrl)
@@ -500,10 +509,48 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun extractVideoId(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val uri = Uri.parse(url)
+            val v = uri.getQueryParameter("v")
+            if (!v.isNullOrBlank()) return v
+            val segs = uri.pathSegments
+            if (segs.size >= 2 && segs[0] == "shorts") return segs[1]
+            if (uri.host == "youtu.be" && segs.isNotEmpty()) return segs[0]
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun updateMiniPlayerUi() {
-        if (isInAppMiniPlayer) {
-            tvMiniTitle.text = currentTitle
-            btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        if (!isInAppMiniPlayer) return
+        tvMiniTitle.text = currentTitle
+        tvMiniSubtitle.text = if (isPlaying) "Playing • Tap to expand" else "Paused • Tap to expand"
+        btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+
+        val videoId = extractVideoId(currentUrl)
+        if (videoId != null && videoId != lastMiniThumbVideoId) {
+            lastMiniThumbVideoId = videoId
+            thumbExecutor.execute {
+                val bmp = try {
+                    val conn = URL("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
+                        .openConnection() as HttpURLConnection
+                    conn.connectTimeout = 4000
+                    conn.readTimeout = 4000
+                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                } catch (_: Exception) {
+                    null
+                }
+                if (bmp != null) {
+                    runOnUiThread {
+                        if (lastMiniThumbVideoId == videoId) {
+                            ivMiniThumb.setImageBitmap(bmp)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1290,6 +1337,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        thumbExecutor.shutdownNow()
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         PlaybackService.mediaCommandListener = null
         PlaybackService.seekCommandListener = null
