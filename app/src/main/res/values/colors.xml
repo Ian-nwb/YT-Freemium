@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg_dark">#0F0F0F</color>
+    <color name="surface_dark">#1C1C1E</color>
+    <color name="surface_elevated">#27272A</color>
+    <color name="text_primary">#F5F5F5</color>
+    <color name="text_secondary">#A1A1AA</color>
+    <color name="accent_crimson">#B80F2E</color>
+</resources>

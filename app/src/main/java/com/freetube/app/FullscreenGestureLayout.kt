@@ -1,0 +1,85 @@
+package com.freetube.app
+
+import android.content.Context
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.widget.FrameLayout
+import kotlin.math.abs
+
+/**
+ * Fullscreen container that intercepts vertical swipes on the left half (brightness)
+ * and right half (volume) while passing normal taps and horizontal drags to the player.
+ */
+class FullscreenGestureLayout @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : FrameLayout(context, attrs, defStyleAttr) {
+
+    interface GestureListener {
+        fun onBrightnessDelta(deltaFraction: Float)
+        fun onVolumeDelta(deltaFraction: Float)
+        fun onGestureEnd()
+    }
+
+    var gestureListener: GestureListener? = null
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop * 2
+    private var downX = 0f
+    private var downY = 0f
+    private var lastY = 0f
+    private var isDraggingVertical = false
+    private var isLeftSide = false
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (gestureListener == null) return super.onInterceptTouchEvent(ev)
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                lastY = ev.y
+                isDraggingVertical = false
+                isLeftSide = downX < width / 2f
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = abs(ev.x - downX)
+                val dy = abs(ev.y - downY)
+                if (dy > touchSlop && dy > dx * 1.5f) {
+                    isDraggingVertical = true
+                    lastY = ev.y
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isDraggingVertical = false
+            }
+        }
+        return super.onInterceptTouchEvent(ev)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isDraggingVertical) return super.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val h = height.coerceAtLeast(1).toFloat()
+                val deltaFraction = (lastY - event.y) / (h * 0.7f)
+                lastY = event.y
+                if (isLeftSide) {
+                    gestureListener?.onBrightnessDelta(deltaFraction)
+                } else {
+                    gestureListener?.onVolumeDelta(deltaFraction)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isDraggingVertical = false
+                gestureListener?.onGestureEnd()
+                return true
+            }
+        }
+        return true
+    }
+}
