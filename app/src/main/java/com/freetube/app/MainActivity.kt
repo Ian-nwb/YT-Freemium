@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var isPlaying: Boolean = false
     private var serviceStarted: Boolean = false
     private var isTouchLocked: Boolean = false
+    private var isWebFullscreen: Boolean = false
 
     private var playbackMode: String = MODE_NORMAL
     private var defaultQuality: String = QUALITY_AUTO
@@ -79,6 +80,11 @@ class MainActivity : AppCompatActivity() {
     private var autoSkipAdsEnabled: Boolean = true
     private var noIdlePauseEnabled: Boolean = true
     private var swipeGesturesEnabled: Boolean = true
+    private var screenLockFeatureEnabled: Boolean = true
+    private var audioFxEnabled: Boolean = false
+    private var eqPreset: String = EQ_FLAT
+    private var volumeBoost: Float = 1.0f
+    private var startPage: String = START_HOME
     private var playbackSpeed: Float = 1.0f
 
     private var brightnessLevel: Float = -1f
@@ -111,10 +117,17 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         setupBackNavigation()
         registerServiceListeners()
-        updateModeBadge()
+        updateFloatingControlsVisibility()
 
-        val initialUrl = extractYouTubeUrl(intent) ?: HOME_URL
-        webView.loadUrl(initialUrl)
+        val incomingUrl = extractIncomingUrl(intent)
+        if (incomingUrl != null) {
+            webView.loadUrl(incomingUrl)
+        } else {
+            webView.loadUrl(resolveStartPageUrl())
+            if (startPage == START_DOWNLOADS) {
+                startActivity(Intent(this, DownloadsActivity::class.java))
+            }
+        }
     }
 
     private fun loadPreferences() {
@@ -129,6 +142,11 @@ class MainActivity : AppCompatActivity() {
         autoSkipAdsEnabled = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
         noIdlePauseEnabled = prefs.getBoolean(KEY_NO_IDLE_PAUSE, true)
         swipeGesturesEnabled = prefs.getBoolean(KEY_SWIPE_GESTURES, true)
+        screenLockFeatureEnabled = prefs.getBoolean(KEY_SCREEN_LOCK_ENABLED, true)
+        audioFxEnabled = prefs.getBoolean(KEY_AUDIO_FX_ENABLED, false)
+        eqPreset = prefs.getString(KEY_EQ_PRESET, EQ_FLAT) ?: EQ_FLAT
+        volumeBoost = prefs.getFloat(KEY_VOLUME_BOOST, 1.0f)
+        startPage = prefs.getString(KEY_START_PAGE, START_HOME) ?: START_HOME
         playbackSpeed = prefs.getFloat(KEY_SPEED, 1.0f)
     }
 
@@ -144,20 +162,40 @@ class MainActivity : AppCompatActivity() {
             .putBoolean(KEY_AUTO_SKIP_ADS, autoSkipAdsEnabled)
             .putBoolean(KEY_NO_IDLE_PAUSE, noIdlePauseEnabled)
             .putBoolean(KEY_SWIPE_GESTURES, swipeGesturesEnabled)
+            .putBoolean(KEY_SCREEN_LOCK_ENABLED, screenLockFeatureEnabled)
+            .putBoolean(KEY_AUDIO_FX_ENABLED, audioFxEnabled)
+            .putString(KEY_EQ_PRESET, eqPreset)
+            .putFloat(KEY_VOLUME_BOOST, volumeBoost)
+            .putString(KEY_START_PAGE, startPage)
             .putFloat(KEY_SPEED, playbackSpeed)
             .apply()
+    }
+
+    private fun resolveStartPageUrl(): String {
+        return when (startPage) {
+            START_SUBS -> "https://m.youtube.com/feed/subscriptions"
+            START_SEARCH -> "https://m.youtube.com/results?search_query="
+            else -> HOME_URL
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractYouTubeUrl(intent)?.let { url ->
+        extractIncomingUrl(intent)?.let { url ->
             webView.loadUrl(url)
         }
     }
 
-    private fun extractYouTubeUrl(intent: Intent?): String? {
-        val data = intent?.data ?: return null
+    private fun extractIncomingUrl(intent: Intent?): String? {
+        if (intent == null) return null
+        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
+            val match = URL_REGEX.find(shared)?.value ?: return null
+            val cleaned = match.trimEnd('.', ',', ')', ']', '>', '"', '\'')
+            return if (cleaned.startsWith("https://") || cleaned.startsWith("http://")) cleaned else null
+        }
+        val data = intent.data ?: return null
         val url = data.toString()
         return if (url.startsWith("https://") || url.startsWith("http://")) url else null
     }
@@ -232,7 +270,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTouchLock() {
-        btnFullscreenLock.setOnClickListener { enableTouchLock() }
+        btnFullscreenLock.setOnClickListener {
+            if (screenLockFeatureEnabled) enableTouchLock()
+        }
 
         touchLockOverlay.setOnClickListener {
             btnUnlockTouch.visibility = View.VISIBLE
@@ -246,12 +286,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun enableTouchLock() {
+        if (!screenLockFeatureEnabled) return
         isTouchLocked = true
         touchLockOverlay.visibility = View.VISIBLE
         btnUnlockTouch.visibility = View.VISIBLE
-        btnFullscreenLock.visibility = View.GONE
-        fabDownload.visibility = View.GONE
-        tvModeBadge.visibility = View.GONE
+        updateFloatingControlsVisibility()
         uiHandler.removeCallbacks(hideUnlockBtnRunnable)
         uiHandler.postDelayed(hideUnlockBtnRunnable, 2000)
         Toast.makeText(this, "Screen locked — tap anywhere to show Unlock", Toast.LENGTH_SHORT).show()
@@ -262,12 +301,31 @@ class MainActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(hideUnlockBtnRunnable)
         touchLockOverlay.visibility = View.GONE
         btnUnlockTouch.visibility = View.GONE
-        if (customView != null) {
-            btnFullscreenLock.visibility = View.VISIBLE
-        } else if (!isInPictureInPictureMode) {
+        updateFloatingControlsVisibility()
+    }
+
+    private fun isFullscreenNow(): Boolean {
+        val landscapeVideo =
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                isVideoUrl(currentUrl)
+        return customView != null || isWebFullscreen || landscapeVideo
+    }
+
+    private fun updateFloatingControlsVisibility() {
+        val fs = isFullscreenNow()
+        if (fs || isInPictureInPictureMode || isTouchLocked) {
+            fabDownload.visibility = View.GONE
+            tvModeBadge.visibility = View.GONE
+        } else {
             fabDownload.visibility = View.VISIBLE
             updateModeBadge()
         }
+
+        val showFsLock = (customView != null || isWebFullscreen) &&
+            screenLockFeatureEnabled &&
+            !isTouchLocked &&
+            !isInPictureInPictureMode
+        btnFullscreenLock.visibility = if (showFsLock) View.VISIBLE else View.GONE
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -302,6 +360,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     currentUrl = url
                     currentTitle = title
+                    updateFloatingControlsVisibility()
                 }
             },
             onVideoEnded = {
@@ -317,6 +376,12 @@ class MainActivity : AppCompatActivity() {
             onTapRequested = { normX, normY ->
                 runOnUiThread {
                     dispatchNativeTap(normX, normY)
+                }
+            },
+            onFullscreenChanged = { isFs ->
+                runOnUiThread {
+                    isWebFullscreen = isFs
+                    updateFloatingControlsVisibility()
                 }
             }
         )
@@ -352,12 +417,14 @@ class MainActivity : AppCompatActivity() {
                 super.onPageStarted(view, url, favicon)
                 url?.let { currentUrl = it }
                 injectBackgroundScript()
+                updateFloatingControlsVisibility()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 url?.let { currentUrl = it }
                 injectBackgroundScript()
+                updateFloatingControlsVisibility()
             }
         }
 
@@ -371,11 +438,9 @@ class MainActivity : AppCompatActivity() {
                 customViewCallback = callback
                 fullscreenContainer.addView(view)
                 fullscreenContainer.visibility = View.VISIBLE
-                fabDownload.visibility = View.GONE
-                tvModeBadge.visibility = View.GONE
-                btnFullscreenLock.visibility = if (isTouchLocked) View.GONE else View.VISIBLE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 setFullscreenSystemBars(true)
+                updateFloatingControlsVisibility()
             }
 
             override fun onHideCustomView() {
@@ -384,16 +449,17 @@ class MainActivity : AppCompatActivity() {
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
                 fullscreenContainer.visibility = View.GONE
-                btnFullscreenLock.visibility = View.GONE
                 tvGestureHud.visibility = View.GONE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 setFullscreenSystemBars(false)
-                if (!isInPictureInPictureMode && !isTouchLocked) {
-                    fabDownload.visibility = View.VISIBLE
-                    updateModeBadge()
-                }
+                updateFloatingControlsVisibility()
             }
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateFloatingControlsVisibility()
     }
 
     private fun dispatchNativeTap(normX: Float, normY: Float) {
@@ -426,12 +492,14 @@ class MainActivity : AppCompatActivity() {
     private fun applyConfigToWebView() {
         val js = "window.__ftApplyConfig && window.__ftApplyConfig(" +
             "'$playbackMode', '$defaultQuality', $loopEnabled, $playbackSpeed, " +
-            "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, $autoSkipAdsEnabled, $noIdlePauseEnabled);"
+            "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, " +
+            "$autoSkipAdsEnabled, $noIdlePauseEnabled, " +
+            "$audioFxEnabled, '$eqPreset', $volumeBoost);"
         webView.evaluateJavascript(js, null)
     }
 
     private fun updateModeBadge() {
-        if (customView != null || isInPictureInPictureMode || isTouchLocked) {
+        if (isFullscreenNow() || isInPictureInPictureMode || isTouchLocked) {
             tvModeBadge.visibility = View.GONE
             return
         }
@@ -439,6 +507,9 @@ class MainActivity : AppCompatActivity() {
         when (playbackMode) {
             MODE_AUDIO_ONLY -> parts.add("Audio Only")
             MODE_VIDEO_ONLY -> parts.add("Video Only")
+        }
+        if (audioFxEnabled && volumeBoost > 1.01f) {
+            parts.add("Boost ${(volumeBoost * 100).roundToInt()}%")
         }
         if (loopEnabled) parts.add("Loop")
         val sleepLabel = PlaybackService.getSleepTimerLabel()
@@ -475,18 +546,7 @@ class MainActivity : AppCompatActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (isInPictureInPictureMode) {
-            fabDownload.visibility = View.GONE
-            tvModeBadge.visibility = View.GONE
-            btnFullscreenLock.visibility = View.GONE
-        } else if (!isTouchLocked) {
-            if (customView == null) {
-                fabDownload.visibility = View.VISIBLE
-                updateModeBadge()
-            } else {
-                btnFullscreenLock.visibility = View.VISIBLE
-            }
-        }
+        updateFloatingControlsVisibility()
     }
 
     private fun setFullscreenSystemBars(hide: Boolean) {
@@ -529,7 +589,9 @@ class MainActivity : AppCompatActivity() {
         val chipGroupDefaultQuality = view.findViewById<ChipGroup>(R.id.chipGroupDefaultQuality)
         val chipTouchLock = view.findViewById<Chip>(R.id.chipTouchLock)
         val chipMiniPlayer = view.findViewById<Chip>(R.id.chipMiniPlayer)
+        val chipScreenLockFeature = view.findViewById<Chip>(R.id.chipScreenLockFeature)
         val chipSwipeGestures = view.findViewById<Chip>(R.id.chipSwipeGestures)
+        val chipAudioFx = view.findViewById<Chip>(R.id.chipAudioFx)
         val chipLoop = view.findViewById<Chip>(R.id.chipLoop)
         val chipAutoPip = view.findViewById<Chip>(R.id.chipAutoPip)
         val chipAutoSkipAds = view.findViewById<Chip>(R.id.chipAutoSkipAds)
@@ -537,9 +599,15 @@ class MainActivity : AppCompatActivity() {
         val chipHideShorts = view.findViewById<Chip>(R.id.chipHideShorts)
         val chipHideComments = view.findViewById<Chip>(R.id.chipHideComments)
         val chipHideRelated = view.findViewById<Chip>(R.id.chipHideRelated)
+
+        val audioFxSection = view.findViewById<LinearLayout>(R.id.audioFxSection)
+        val chipGroupEq = view.findViewById<ChipGroup>(R.id.chipGroupEq)
+        val chipGroupBoost = view.findViewById<ChipGroup>(R.id.chipGroupBoost)
+
         val chipGroupSpeed = view.findViewById<ChipGroup>(R.id.chipGroupSpeed)
         val tvSleepLabel = view.findViewById<TextView>(R.id.tvSleepLabel)
         val chipGroupSleep = view.findViewById<ChipGroup>(R.id.chipGroupSleep)
+        val chipGroupStartPage = view.findViewById<ChipGroup>(R.id.chipGroupStartPage)
 
         val downloadSection = view.findViewById<LinearLayout>(R.id.downloadSection)
         val singleDownloadRow = view.findViewById<LinearLayout>(R.id.singleDownloadRow)
@@ -573,7 +641,7 @@ class MainActivity : AppCompatActivity() {
                 playbackMode = newMode
                 savePreferences()
                 applyConfigToWebView()
-                updateModeBadge()
+                updateFloatingControlsVisibility()
             }
         }
 
@@ -601,6 +669,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 3. Controls & Distraction Filters
+        chipTouchLock.visibility = if (screenLockFeatureEnabled) View.VISIBLE else View.GONE
         chipTouchLock.setOnClickListener {
             dialog.dismiss()
             enableTouchLock()
@@ -622,6 +691,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        chipScreenLockFeature.isChecked = screenLockFeatureEnabled
+        chipScreenLockFeature.setOnCheckedChangeListener { _, checked ->
+            screenLockFeatureEnabled = checked
+            chipTouchLock.visibility = if (checked) View.VISIBLE else View.GONE
+            if (!checked && isTouchLocked) {
+                disableTouchLock()
+            }
+            savePreferences()
+            updateFloatingControlsVisibility()
+        }
+
         chipSwipeGestures.isChecked = swipeGesturesEnabled
         chipSwipeGestures.setOnCheckedChangeListener { _, checked ->
             swipeGesturesEnabled = checked
@@ -629,12 +709,22 @@ class MainActivity : AppCompatActivity() {
             savePreferences()
         }
 
+        chipAudioFx.isChecked = audioFxEnabled
+        audioFxSection.visibility = if (audioFxEnabled) View.VISIBLE else View.GONE
+        chipAudioFx.setOnCheckedChangeListener { _, checked ->
+            audioFxEnabled = checked
+            audioFxSection.visibility = if (checked) View.VISIBLE else View.GONE
+            savePreferences()
+            applyConfigToWebView()
+            updateFloatingControlsVisibility()
+        }
+
         chipLoop.isChecked = loopEnabled
         chipLoop.setOnCheckedChangeListener { _, checked ->
             loopEnabled = checked
             savePreferences()
             applyConfigToWebView()
-            updateModeBadge()
+            updateFloatingControlsVisibility()
         }
 
         chipAutoPip.isChecked = autoPipEnabled
@@ -678,7 +768,53 @@ class MainActivity : AppCompatActivity() {
             applyConfigToWebView()
         }
 
-        // 4. Playback Speed
+        // 4. Equalizer & Volume Boost
+        chipGroupEq.check(
+            when (eqPreset) {
+                EQ_BASS -> R.id.chipEqBass
+                EQ_VOCAL -> R.id.chipEqVocal
+                EQ_ROCK -> R.id.chipEqRock
+                EQ_SOFT -> R.id.chipEqSoft
+                else -> R.id.chipEqFlat
+            }
+        )
+        chipGroupEq.setOnCheckedStateChangeListener { _, checkedIds ->
+            val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            eqPreset = when (id) {
+                R.id.chipEqBass -> EQ_BASS
+                R.id.chipEqVocal -> EQ_VOCAL
+                R.id.chipEqRock -> EQ_ROCK
+                R.id.chipEqSoft -> EQ_SOFT
+                else -> EQ_FLAT
+            }
+            savePreferences()
+            applyConfigToWebView()
+        }
+
+        chipGroupBoost.check(
+            when {
+                volumeBoost >= 2.4f -> R.id.chipBoost250
+                volumeBoost >= 1.9f -> R.id.chipBoost200
+                volumeBoost >= 1.4f -> R.id.chipBoost150
+                volumeBoost >= 1.2f -> R.id.chipBoost125
+                else -> R.id.chipBoost100
+            }
+        )
+        chipGroupBoost.setOnCheckedStateChangeListener { _, checkedIds ->
+            val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            volumeBoost = when (id) {
+                R.id.chipBoost125 -> 1.25f
+                R.id.chipBoost150 -> 1.5f
+                R.id.chipBoost200 -> 2.0f
+                R.id.chipBoost250 -> 2.5f
+                else -> 1.0f
+            }
+            savePreferences()
+            applyConfigToWebView()
+            updateFloatingControlsVisibility()
+        }
+
+        // 5. Playback Speed
         chipGroupSpeed.check(
             when (playbackSpeed) {
                 0.75f -> R.id.chipSpeed075
@@ -701,7 +837,7 @@ class MainActivity : AppCompatActivity() {
             applyConfigToWebView()
         }
 
-        // 5. Sleep Timer
+        // 6. Sleep Timer
         val currentSleep = PlaybackService.getSleepTimerLabel()
         tvSleepLabel.text = if (currentSleep == "Off") "Sleep Timer" else "Sleep Timer ($currentSleep)"
         chipGroupSleep.check(
@@ -731,10 +867,31 @@ class MainActivity : AppCompatActivity() {
                 else -> "Sleep timer: ${mins}m"
             }
             Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
-            tvSleepLabel.postDelayed({ updateModeBadge() }, 150)
+            tvSleepLabel.postDelayed({ updateFloatingControlsVisibility() }, 150)
         }
 
-        // 6. Downloads (Video + Playlist)
+        // 7. Custom Start Page
+        chipGroupStartPage.check(
+            when (startPage) {
+                START_SUBS -> R.id.chipStartSubs
+                START_SEARCH -> R.id.chipStartSearch
+                START_DOWNLOADS -> R.id.chipStartDownloads
+                else -> R.id.chipStartHome
+            }
+        )
+        chipGroupStartPage.setOnCheckedStateChangeListener { _, checkedIds ->
+            val id = checkedIds.firstOrNull() ?: return@setOnCheckedStateChangeListener
+            startPage = when (id) {
+                R.id.chipStartSubs -> START_SUBS
+                R.id.chipStartSearch -> START_SEARCH
+                R.id.chipStartDownloads -> START_DOWNLOADS
+                else -> START_HOME
+            }
+            savePreferences()
+            Toast.makeText(this, "Start page saved", Toast.LENGTH_SHORT).show()
+        }
+
+        // 8. Downloads (Video + Playlist)
         val url = currentUrl
         val isVideo = isVideoUrl(url)
         val isPlaylist = isPlaylistUrl(url)
@@ -772,7 +929,7 @@ class MainActivity : AppCompatActivity() {
             downloadSection.visibility = View.GONE
         }
 
-        // 7. Offline Library & Engine Update
+        // 9. Offline Library & Engine Update
         btnOpenLibrary.setOnClickListener {
             dialog.dismiss()
             startActivity(Intent(this, DownloadsActivity::class.java))
@@ -906,6 +1063,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val HOME_URL = "https://m.youtube.com"
+        private val URL_REGEX = Regex("""https?://\S+""")
+
         private const val PREFS_NAME = "freetube_prefs"
         private const val KEY_PLAYBACK_MODE = "playback_mode"
         private const val KEY_DEFAULT_QUALITY = "default_quality"
@@ -917,6 +1076,11 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads_enabled"
         private const val KEY_NO_IDLE_PAUSE = "no_idle_pause_enabled"
         private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
+        private const val KEY_SCREEN_LOCK_ENABLED = "screen_lock_feature_enabled"
+        private const val KEY_AUDIO_FX_ENABLED = "audio_fx_enabled"
+        private const val KEY_EQ_PRESET = "eq_preset"
+        private const val KEY_VOLUME_BOOST = "volume_boost"
+        private const val KEY_START_PAGE = "start_page"
         private const val KEY_SPEED = "playback_speed"
 
         const val MODE_NORMAL = "normal"
@@ -928,5 +1092,16 @@ class MainActivity : AppCompatActivity() {
         const val QUALITY_480 = "large"
         const val QUALITY_720 = "hd720"
         const val QUALITY_1080 = "hd1080"
+
+        const val EQ_FLAT = "flat"
+        const val EQ_BASS = "bass"
+        const val EQ_VOCAL = "vocal"
+        const val EQ_ROCK = "rock"
+        const val EQ_SOFT = "soft"
+
+        const val START_HOME = "home"
+        const val START_SUBS = "subs"
+        const val START_SEARCH = "search"
+        const val START_DOWNLOADS = "downloads"
     }
 }

@@ -18,7 +18,8 @@ class PlaybackBridge(
     ) -> Unit,
     private val onUrlChanged: (url: String, title: String) -> Unit,
     private val onVideoEnded: () -> Unit,
-    private val onTapRequested: (normX: Float, normY: Float) -> Unit
+    private val onTapRequested: (normX: Float, normY: Float) -> Unit,
+    private val onFullscreenChanged: (isFullscreen: Boolean) -> Unit
 ) {
 
     @JavascriptInterface
@@ -46,6 +47,11 @@ class PlaybackBridge(
     @JavascriptInterface
     fun tapAt(normX: Float, normY: Float) {
         onTapRequested(normX, normY)
+    }
+
+    @JavascriptInterface
+    fun notifyFullscreen(isFullscreen: Boolean) {
+        onFullscreenChanged(isFullscreen)
     }
 
     private fun cleanTitle(raw: String): String {
@@ -118,6 +124,9 @@ class PlaybackBridge(
                 window.__ftHideRelated = Boolean(window.__ftHideRelated);
                 window.__ftAutoSkipAds = (window.__ftAutoSkipAds !== undefined) ? Boolean(window.__ftAutoSkipAds) : true;
                 window.__ftNoIdlePause = (window.__ftNoIdlePause !== undefined) ? Boolean(window.__ftNoIdlePause) : true;
+                window.__ftAudioFxEnabled = Boolean(window.__ftAudioFxEnabled);
+                window.__ftEqPreset = window.__ftEqPreset || 'flat';
+                window.__ftVolumeBoost = Number(window.__ftVolumeBoost) || 1.0;
 
                 function syncState() {
                     const v = document.querySelector('video');
@@ -454,7 +463,126 @@ class PlaybackBridge(
                     }
                 }
 
-                window.__ftApplyConfig = function(mode, quality, loop, speed, hideShorts, hideComments, hideRelated, autoSkipAds, noIdlePause) {
+                // Web Audio Equalizer + Volume Boost (Bypass Volume)
+                let ftAudioCtx = null;
+                let ftBass = null;
+                let ftMid = null;
+                let ftTreble = null;
+                let ftGain = null;
+                let ftLimiter = null;
+
+                const EQ_PRESETS = {
+                    flat:  [0, 0, 0],
+                    bass:  [7, 0, 1],
+                    vocal: [-2, 5, 2],
+                    rock:  [5, -1, 5],
+                    soft:  [-3, 1, -4]
+                };
+
+                function ensureAudioGraph(v) {
+                    if (!v) return false;
+                    // Only attach to MSE blob streams or elements without cross-origin restrictions
+                    if (v.src && v.src.indexOf('blob:') !== 0 && v.src.indexOf(location.origin) !== 0) {
+                        return false;
+                    }
+                    try {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (!AudioCtx) return false;
+                        if (!ftAudioCtx) {
+                            ftAudioCtx = new AudioCtx();
+                            ftBass = ftAudioCtx.createBiquadFilter();
+                            ftBass.type = 'lowshelf';
+                            ftBass.frequency.value = 120;
+
+                            ftMid = ftAudioCtx.createBiquadFilter();
+                            ftMid.type = 'peaking';
+                            ftMid.frequency.value = 1000;
+                            ftMid.Q.value = 1.0;
+
+                            ftTreble = ftAudioCtx.createBiquadFilter();
+                            ftTreble.type = 'highshelf';
+                            ftTreble.frequency.value = 6000;
+
+                            ftGain = ftAudioCtx.createGain();
+                            ftGain.gain.value = 1.0;
+
+                            ftLimiter = ftAudioCtx.createDynamicsCompressor();
+                            ftLimiter.threshold.value = -2;
+                            ftLimiter.knee.value = 6;
+                            ftLimiter.ratio.value = 12;
+                            ftLimiter.attack.value = 0.003;
+                            ftLimiter.release.value = 0.15;
+
+                            ftBass.connect(ftMid);
+                            ftMid.connect(ftTreble);
+                            ftTreble.connect(ftGain);
+                            ftGain.connect(ftLimiter);
+                            ftLimiter.connect(ftAudioCtx.destination);
+                        }
+                        if (!v.__ftSourceNode) {
+                            v.__ftSourceNode = ftAudioCtx.createMediaElementSource(v);
+                            v.__ftSourceNode.connect(ftBass);
+                        }
+                        if (ftAudioCtx.state === 'suspended') {
+                            ftAudioCtx.resume().catch(function(){});
+                        }
+                        return true;
+                    } catch (e) {
+                        return false;
+                    }
+                }
+
+                function applyAudioFx() {
+                    const v = document.querySelector('video');
+                    if (!v) return;
+                    if (!window.__ftAudioFxEnabled) {
+                        if (ftAudioCtx && ftBass && ftMid && ftTreble && ftGain) {
+                            ftBass.gain.value = 0;
+                            ftMid.gain.value = 0;
+                            ftTreble.gain.value = 0;
+                            ftGain.gain.value = 1.0;
+                            if (ftAudioCtx.state === 'suspended' && !v.paused) {
+                                ftAudioCtx.resume().catch(function(){});
+                            }
+                        }
+                        return;
+                    }
+                    if (!ensureAudioGraph(v)) return;
+                    const gains = EQ_PRESETS[window.__ftEqPreset] || EQ_PRESETS.flat;
+                    ftBass.gain.value = gains[0];
+                    ftMid.gain.value = gains[1];
+                    ftTreble.gain.value = gains[2];
+                    const boost = Math.max(1.0, Math.min(2.5, Number(window.__ftVolumeBoost) || 1.0));
+                    ftGain.gain.value = boost;
+                }
+
+                let lastFullscreen = false;
+                function syncFullscreen() {
+                    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+                    const player = getPlayer();
+                    const playerFs = Boolean(player && player.classList && player.classList.contains('ytp-fullscreen'));
+                    const bodyFs = Boolean(document.body && document.body.classList && (
+                        document.body.classList.contains('fullscreen') ||
+                        document.body.classList.contains('watch-fullscreen')
+                    ));
+                    const isFs = Boolean(fsEl || playerFs || bodyFs);
+                    if (isFs !== lastFullscreen) {
+                        lastFullscreen = isFs;
+                        if (window.$BRIDGE_NAME && typeof window.$BRIDGE_NAME.notifyFullscreen === 'function') {
+                            window.$BRIDGE_NAME.notifyFullscreen(isFs);
+                        }
+                    }
+                }
+
+                document.addEventListener('fullscreenchange', syncFullscreen, false);
+                document.addEventListener('webkitfullscreenchange', syncFullscreen, false);
+
+                window.__ftApplyConfig = function(
+                    mode, quality, loop, speed,
+                    hideShorts, hideComments, hideRelated,
+                    autoSkipAds, noIdlePause,
+                    audioFxEnabled, eqPreset, volumeBoost
+                ) {
                     window.__ftMode = mode || 'normal';
                     window.__ftQuality = quality || 'auto';
                     window.__ftLoop = Boolean(loop);
@@ -464,7 +592,11 @@ class PlaybackBridge(
                     window.__ftHideRelated = Boolean(hideRelated);
                     window.__ftAutoSkipAds = Boolean(autoSkipAds);
                     window.__ftNoIdlePause = Boolean(noIdlePause);
+                    window.__ftAudioFxEnabled = Boolean(audioFxEnabled);
+                    window.__ftEqPreset = eqPreset || 'flat';
+                    window.__ftVolumeBoost = Number(volumeBoost) || 1.0;
                     applySettingsToVideo();
+                    applyAudioFx();
                     syncState();
                 };
 
@@ -472,8 +604,10 @@ class PlaybackBridge(
                 setInterval(function() {
                     attachVideoListeners();
                     applySettingsToVideo();
+                    applyAudioFx();
                     tryAutoSkipAd();
                     preventIdlePause();
+                    syncFullscreen();
                     tickCount++;
                     if (location.href !== lastUrl || document.title !== lastTitle) {
                         lastUrl = location.href;
