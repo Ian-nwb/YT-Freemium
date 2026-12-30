@@ -17,7 +17,8 @@ class PlaybackBridge(
         speed: Float
     ) -> Unit,
     private val onUrlChanged: (url: String, title: String) -> Unit,
-    private val onVideoEnded: () -> Unit
+    private val onVideoEnded: () -> Unit,
+    private val onTapRequested: (normX: Float, normY: Float) -> Unit
 ) {
 
     @JavascriptInterface
@@ -40,6 +41,11 @@ class PlaybackBridge(
     @JavascriptInterface
     fun notifyEnded() {
         onVideoEnded()
+    }
+
+    @JavascriptInterface
+    fun tapAt(normX: Float, normY: Float) {
+        onTapRequested(normX, normY)
     }
 
     private fun cleanTitle(raw: String): String {
@@ -226,14 +232,21 @@ class PlaybackBridge(
                         rules +=
                             'ytm-comment-section-renderer,' +
                             'ytm-comments-entry-point-header-renderer,' +
-                            'ytm-item-section-renderer[section-identifier="comments-entry-point"],' +
-                            'ytm-engagement-panel-section-list-renderer[target-id="engagement-panel-comments-section"]' +
+                            'ytm-comments-entry-point-teaser-renderer,' +
+                            'ytm-comments-entry-point-renderer,' +
+                            'ytm-comment-teaser-renderer,' +
+                            'ytm-video-metadata-carousel-view-model,' +
+                            'video-metadata-carousel-view-model,' +
+                            'ytm-item-section-renderer[section-identifier*="comment"],' +
+                            'ytm-engagement-panel-section-list-renderer[target-id*="comment"],' +
+                            '[class*="comments-entry-point"],' +
+                            '[class*="comment-teaser"]' +
                             '{ display: none !important; }\n';
                     }
                     if (window.__ftHideRelated) {
                         rules +=
                             'ytm-item-section-renderer[section-identifier="related-items"],' +
-                            'ytm-single-column-watch-next-results-renderer ytm-item-section-renderer:not([section-identifier="comments-entry-point"]) ytm-video-with-context-renderer,' +
+                            'ytm-single-column-watch-next-results-renderer ytm-item-section-renderer:not([section-identifier*="comment"]) ytm-video-with-context-renderer,' +
                             'ytm-single-column-watch-next-results-renderer ytm-compact-video-renderer,' +
                             'ytm-single-column-watch-next-results-renderer ytm-compact-playlist-renderer,' +
                             'ytm-single-column-watch-next-results-renderer ytm-compact-radio-renderer' +
@@ -243,15 +256,40 @@ class PlaybackBridge(
                     let styleEl = document.getElementById(styleId);
                     if (!rules) {
                         if (styleEl) styleEl.remove();
-                        return;
+                    } else {
+                        if (!styleEl) {
+                            styleEl = document.createElement('style');
+                            styleEl.id = styleId;
+                            (document.head || document.documentElement).appendChild(styleEl);
+                        }
+                        if (styleEl.textContent !== rules) {
+                            styleEl.textContent = rules;
+                        }
                     }
-                    if (!styleEl) {
-                        styleEl = document.createElement('style');
-                        styleEl.id = styleId;
-                        (document.head || document.documentElement).appendChild(styleEl);
-                    }
-                    if (styleEl.textContent !== rules) {
-                        styleEl.textContent = rules;
+
+                    // DOM fallback for obfuscated/carousel mobile Comments teaser cards
+                    if (!window.__ftHideComments) {
+                        document.querySelectorAll('[data-ft-hidden-comment="1"]').forEach(function(el) {
+                            el.style.display = '';
+                            el.removeAttribute('data-ft-hidden-comment');
+                        });
+                    } else if (location.pathname.indexOf('/watch') === 0) {
+                        const candidates = document.querySelectorAll(
+                            'ytm-item-section-renderer, ytm-slim-video-metadata-section-renderer > *, ytm-watch-metadata-carousel-view-model, [class*="carousel"], [class*="entry-point"]'
+                        );
+                        for (let i = 0; i < candidates.length; i++) {
+                            const el = candidates[i];
+                            if (el.getAttribute('data-ft-hidden-comment') === '1') continue;
+                            if (el.querySelector('video, ytm-slim-owner-renderer, ytm-slim-video-information-renderer, ytm-slim-video-action-bar-renderer')) continue;
+                            const headerEl = el.querySelector('h2, h3, [role="heading"], span, div');
+                            const rawText = (el.innerText || '').trim();
+                            const firstLine = rawText.split('\n')[0].trim();
+                            if (/^comments(\s+[\d.,kmb]+)?$/i.test(firstLine) ||
+                                (headerEl && /^comments(\s+[\d.,kmb]+)?$/i.test((headerEl.innerText || '').trim()))) {
+                                el.style.display = 'none';
+                                el.setAttribute('data-ft-hidden-comment', '1');
+                            }
+                        }
                     }
                 }
 
@@ -285,29 +323,91 @@ class PlaybackBridge(
                     applyCssFilters();
                 }
 
-                function tryAutoSkipAd() {
-                    if (!window.__ftAutoSkipAds) return;
-                    const selectors = [
+                let lastSkipTapMs = 0;
+
+                function isElementVisible(el) {
+                    if (!el || el.disabled) return false;
+                    const style = window.getComputedStyle(el);
+                    if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') <= 0.1) {
+                        return false;
+                    }
+                    const rect = el.getBoundingClientRect();
+                    return rect.width > 12 && rect.height > 12;
+                }
+
+                function findClickableSkipButton() {
+                    const knownSelectors = [
                         '.ytp-skip-ad-button',
                         '.ytp-ad-skip-button',
                         '.ytp-ad-skip-button-modern',
-                        'button.ytp-ad-skip-button-slot',
+                        '.ytp-ad-skip-button-slot button',
+                        '.ytp-skip-ad-button-container button',
                         'button[id^="skip-button"]',
-                        '#movie_player button[aria-label*="Skip"]'
+                        '#movie_player button[class*="skip"]'
                     ];
-                    for (let i = 0; i < selectors.length; i++) {
-                        const btn = document.querySelector(selectors[i]);
-                        if (!btn || btn.disabled) continue;
-                        const style = window.getComputedStyle(btn);
-                        const visible = btn.offsetParent !== null &&
-                            style.display !== 'none' &&
-                            style.visibility !== 'hidden' &&
-                            parseFloat(style.opacity || '1') > 0.1;
-                        if (visible) {
-                            try { btn.click(); } catch (e) {}
-                            break;
+                    for (let i = 0; i < knownSelectors.length; i++) {
+                        const list = document.querySelectorAll(knownSelectors[i]);
+                        for (let j = 0; j < list.length; j++) {
+                            const btn = list[j];
+                            if (!isElementVisible(btn)) continue;
+                            const txt = (btn.innerText || btn.textContent || btn.getAttribute('aria-label') || '').trim();
+                            // Wait while countdown is still running (e.g. "5", "Skip in 3")
+                            if (/^\d+$/.test(txt) || /skip\s+in\s+\d+/i.test(txt)) continue;
+                            return btn;
                         }
                     }
+
+                    // Fallback: scan visible buttons inside player whose label is literally "Skip" / "Skip Ad" / "Skip Ads"
+                    const playerRoot = document.querySelector('#movie_player, .html5-video-player, #player-container-id, #player') || document;
+                    const allBtns = playerRoot.querySelectorAll('button, [role="button"]');
+                    for (let i = 0; i < allBtns.length; i++) {
+                        const btn = allBtns[i];
+                        if (!isElementVisible(btn)) continue;
+                        const txt = (btn.innerText || btn.textContent || '').trim();
+                        const aria = (btn.getAttribute('aria-label') || '').trim();
+                        if (/^skip(\s+ads?)?$/i.test(txt) || /^skip(\s+ads?)?$/i.test(aria)) {
+                            return btn;
+                        }
+                    }
+                    return null;
+                }
+
+                function tryAutoSkipAd() {
+                    if (!window.__ftAutoSkipAds) return;
+                    const now = Date.now();
+                    if (now - lastSkipTapMs < 1100) return;
+
+                    const btn = findClickableSkipButton();
+                    if (!btn) return;
+
+                    lastSkipTapMs = now;
+                    const rect = btn.getBoundingClientRect();
+                    const cx = rect.left + rect.width / 2;
+                    const cy = rect.top + rect.height / 2;
+                    const vw = window.innerWidth || document.documentElement.clientWidth || 1;
+                    const vh = window.innerHeight || document.documentElement.clientHeight || 1;
+
+                    // 1. Trigger a real trusted native Android touch tap on the Skip button
+                    if (window.$BRIDGE_NAME && typeof window.$BRIDGE_NAME.tapAt === 'function' &&
+                        cx > 0 && cy > 0 && cx < vw && cy < vh) {
+                        try {
+                            window.$BRIDGE_NAME.tapAt(cx / vw, cy / vh);
+                        } catch (e) {}
+                    }
+
+                    // 2. Also fire JS click events as fallback (e.g., while screen is off)
+                    try {
+                        ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(type) {
+                            btn.dispatchEvent(new MouseEvent(type, {
+                                bubbles: true,
+                                cancelable: true,
+                                view: window,
+                                clientX: cx,
+                                clientY: cy
+                            }));
+                        });
+                        btn.click();
+                    } catch (e) {}
                 }
 
                 function preventIdlePause() {

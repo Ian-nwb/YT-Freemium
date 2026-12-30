@@ -14,8 +14,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -311,6 +313,11 @@ class MainActivity : AppCompatActivity() {
                         ContextCompat.startForegroundService(this, intent)
                     }
                 }
+            },
+            onTapRequested = { normX, normY ->
+                runOnUiThread {
+                    dispatchNativeTap(normX, normY)
+                }
             }
         )
         webView.addJavascriptInterface(bridge, PlaybackBridge.BRIDGE_NAME)
@@ -387,6 +394,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun dispatchNativeTap(normX: Float, normY: Float) {
+        val targetView: View = if (customView != null) fullscreenContainer else webView
+        val w = targetView.width
+        val h = targetView.height
+        if (w <= 0 || h <= 0) return
+
+        val x = (normX.coerceIn(0.01f, 0.99f) * w)
+        val y = (normY.coerceIn(0.01f, 0.99f) * h)
+        val downTime = SystemClock.uptimeMillis()
+
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
+        targetView.dispatchTouchEvent(down)
+        down.recycle()
+
+        uiHandler.postDelayed({
+            val upTime = SystemClock.uptimeMillis()
+            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0)
+            targetView.dispatchTouchEvent(up)
+            up.recycle()
+        }, 45)
     }
 
     private fun injectBackgroundScript() {
