@@ -136,6 +136,7 @@ class FreeTubeApp : Application() {
         super.onCreate()
         AppTheme.apply(this)
         createNotificationChannels()
+        DownloadTasks.restore(this)
         backgroundScope.launch {
             // Unpacking and updating the download engine is heavy; let the home page load first.
             // A download started earlier than this prepares the engine itself.

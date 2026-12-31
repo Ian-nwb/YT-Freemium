@@ -169,6 +169,7 @@ class DownloadsActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        DownloadService.resumeInterrupted(this)
         loadDownloads()
         watcher = MainScope().launch {
             var running = DownloadTasks.active.size

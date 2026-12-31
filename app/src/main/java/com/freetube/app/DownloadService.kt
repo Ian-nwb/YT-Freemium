@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaMetadataRetriever
@@ -17,6 +18,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +39,7 @@ class DownloadService : Service() {
 
     companion object {
         const val ACTION_DOWNLOAD = "com.freetube.app.ACTION_DOWNLOAD"
+        const val ACTION_RESUME = "com.freetube.app.ACTION_RESUME_DOWNLOADS"
         const val ACTION_CANCEL = "com.freetube.app.ACTION_CANCEL_DOWNLOAD"
         const val ACTION_UPDATE_YTDLP = "com.freetube.app.ACTION_UPDATE_YTDLP"
 
@@ -61,6 +64,28 @@ class DownloadService : Service() {
         private const val MAX_AT_ONCE = 3
         private val AUDIO_SOURCES = setOf("m4a", "webm", "opus", "ogg", "mp4", "mp3")
 
+        /**
+         * visionos: how YouTube answers quickest. "dashy" splits a file into 10 MB parts, which can
+         * arrive side by side. The skipped lists are only needed for live streams and subtitles.
+         */
+        const val FAST_ARGS = "youtube:player_client=visionos;formats=dashy;skip=hls,dash,translated_subs"
+
+        /** Set while the service runs, so opening the app doesn't start what is already going on. */
+        @Volatile
+        private var running = false
+
+        /** Goes on with downloads that stopped because the phone closed the app. */
+        fun resumeInterrupted(context: Context) {
+            if (running || DownloadTasks.active.isEmpty()) return
+            try {
+                ContextCompat.startForegroundService(
+                    context, Intent(context, DownloadService::class.java).setAction(ACTION_RESUME)
+                )
+            } catch (e: IllegalStateException) {
+                Log.w("DownloadService", "Could not resume now", e)
+            }
+        }
+
         @Volatile
         var statusListener: ((message: String) -> Unit)? = null
     }
@@ -73,15 +98,17 @@ class DownloadService : Service() {
     // Both are only touched on the main thread
     private var activeCount = 0
     private var lastStartId = 0
+    private val launched = mutableSetOf<String>()
 
     /** Downloads the user stopped, so their errors are not reported as failures. */
     private val cancelled: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** Seconds until YouTube's answer was there and the file itself started coming in. */
-    private val foundAfter = ConcurrentHashMap<String, Long>()
+    /** When YouTube's answer was there and the file itself started coming in. */
+    private val foundAt = ConcurrentHashMap<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         notificationManager = getSystemService(NotificationManager::class.java)
         serviceScope.launch(Dispatchers.Main) {
             // Many downloads can report at once; the notification only needs a steady summary
@@ -116,17 +143,10 @@ class DownloadService : Service() {
                 )
                 DownloadTasks.add(task)
                 ensureForeground(buildSummary())
-                activeCount++
-                serviceScope.launch {
-                    try {
-                        slots.withPermit { if (task.id !in cancelled) runDownload(task) }
-                    } finally {
-                        Mp3Encoder.forget(task.id)
-                        if (cancelled.remove(task.id)) DownloadTasks.remove(task.id)
-                        finishOneJob()
-                    }
-                }
+                launchWaiting()
             }
+            // No intent means Android restarted the service after the app was closed
+            ACTION_RESUME, null -> resume(startId)
             ACTION_UPDATE_YTDLP -> {
                 ensureForeground(progressNotification("Updating the download engine", "", -1))
                 activeCount++
@@ -151,7 +171,42 @@ class DownloadService : Service() {
                 }
             }
         }
-        return START_NOT_STICKY
+        return if (activeCount > 0) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun resume(startId: Int) {
+        try {
+            ensureForeground(buildSummary())
+        } catch (e: IllegalStateException) {
+            // Android doesn't always allow this from the background. Opening the app continues them.
+            Log.w("DownloadService", "Not allowed to resume in the background", e)
+            if (DownloadTasks.active.isNotEmpty()) {
+                notifyResult("Downloads paused", "Your phone closed the app. Tap to continue.")
+            }
+            stopSelf(startId)
+            return
+        }
+        launchWaiting()
+        if (activeCount == 0) {
+            isForegroundStarted = false
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+        }
+    }
+
+    private fun launchWaiting() {
+        DownloadTasks.active.filter { launched.add(it.id) }.forEach { task ->
+            activeCount++
+            serviceScope.launch {
+                try {
+                    slots.withPermit { if (task.id !in cancelled) runDownload(task) }
+                } finally {
+                    Mp3Encoder.forget(task.id)
+                    if (cancelled.remove(task.id)) DownloadTasks.remove(task.id)
+                    finishOneJob()
+                }
+            }
+        }
     }
 
     private fun cancel(id: String) {
@@ -195,8 +250,11 @@ class DownloadService : Service() {
      */
     private enum class Route { FAST, FULL }
 
-    private fun buildRequest(job: DownloadTask, tempDir: File, route: Route): YoutubeDLRequest {
-        return YoutubeDLRequest(job.url).apply {
+    /** With [lookup], YouTube has been asked already and only the files themselves are left to fetch. */
+    private fun buildRequest(job: DownloadTask, tempDir: File, route: Route, lookup: File?): YoutubeDLRequest {
+        val request = if (lookup == null) YoutubeDLRequest(job.url) else YoutubeDLRequest(emptyList())
+        return request.apply {
+            if (lookup != null) addOption("--load-info-json", lookup.absolutePath)
             if (job.isPlaylist) {
                 addOption("--yes-playlist")
                 addOption("--ignore-errors")
@@ -205,8 +263,7 @@ class DownloadService : Service() {
             } else {
                 addOption("--no-playlist")
             }
-            // "dashy" splits a file into 10 MB parts, which can then arrive side by side
-            if (route == Route.FAST) addOption("--extractor-args", "youtube:player_client=visionos;formats=dashy")
+            if (route == Route.FAST) addOption("--extractor-args", FAST_ARGS)
             // The library turns yt-dlp's cache off unless a folder is named
             addOption("--cache-dir", File(cacheDir, "engine").absolutePath)
             addOption("--concurrent-fragments", "8")
@@ -253,15 +310,14 @@ class DownloadService : Service() {
         }
     }
 
-    private fun executeDownload(job: DownloadTask, tempDir: File, route: Route) {
+    private fun executeDownload(job: DownloadTask, tempDir: File, route: Route, lookup: File?) {
         val progress = DownloadProgress(hasSeparateAudio = job.format == FORMAT_MP4)
-        val started = SystemClock.elapsedRealtime()
-        report(job, 0, "Starting")
+        report(job, 0, if (route == Route.FAST) "Finding the video" else "Trying another way")
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
-            YoutubeDL.getInstance().execute(buildRequest(job, tempDir, route), job.id) { _, eta, line ->
+            YoutubeDL.getInstance().execute(buildRequest(job, tempDir, route, lookup), job.id) { _, eta, line ->
                 if (line.startsWith("[download] Destination")) {
-                    foundAfter.putIfAbsent(job.id, (SystemClock.elapsedRealtime() - started) / 1000)
+                    foundAt.putIfAbsent(job.id, SystemClock.elapsedRealtime())
                 }
                 progress.read(line, eta)?.let { report(job, it.percent, it.detail) }
             }
@@ -274,7 +330,16 @@ class DownloadService : Service() {
         }
 
     private fun downloadWithRetry(job: DownloadTask, tempDir: File) {
-        if (attempt(job, tempDir, Route.FAST) == null) return
+        val answer = if (job.isPlaylist) VideoLookup.Answer.NotAsked else {
+            report(job, 0, "Finding the video")
+            VideoLookup.answer(application, job.url) { job.id in cancelled }
+        }
+        // A lookup that failed was this same quick way, so asking again right now is a waste of time
+        if (answer !is VideoLookup.Answer.Failed) {
+            val lookup = (answer as? VideoLookup.Answer.Ready)?.file
+            if (attempt(job, tempDir, Route.FAST, lookup) == null) return
+            VideoLookup.forget(application, job.url)
+        }
         val error = attempt(job, tempDir, Route.FULL) ?: return
         // The update waits for the other downloads, so skip it when one was just done or can't help
         if (!DownloadErrors.isNetworkLimit(error.message) && !FreeTubeApp.updatedRecently(application)) {
@@ -288,8 +353,8 @@ class DownloadService : Service() {
     }
 
     /** Null when it worked. Throws right away when no other attempt could work either. */
-    private fun attempt(job: DownloadTask, tempDir: File, route: Route): Exception? = try {
-        executeDownload(job, tempDir, route)
+    private fun attempt(job: DownloadTask, tempDir: File, route: Route, lookup: File? = null): Exception? = try {
+        executeDownload(job, tempDir, route, lookup)
         null
     } catch (e: Exception) {
         when {
@@ -309,6 +374,9 @@ class DownloadService : Service() {
         val types = if (job.format == FORMAT_MP3) AUDIO_SOURCES else setOf("mp4")
         return dir.listFiles()
             ?.filter { it.isFile && it.extension.lowercase() in types && it.length() > 0 }
+            // After an interruption, a song can be there both converted and not
+            ?.sortedByDescending { it.extension.equals("mp3", ignoreCase = true) }
+            ?.distinctBy { it.nameWithoutExtension }
             ?.sortedBy { it.name }
             .orEmpty()
     }
@@ -348,6 +416,7 @@ class DownloadService : Service() {
 
     private fun runDownload(job: DownloadTask) {
         val label = job.label
+        val started = SystemClock.elapsedRealtime()
         report(job, -1, "Preparing")
 
         if (!FreeTubeApp.ensureYtDlInitialized(application)) {
@@ -361,9 +430,8 @@ class DownloadService : Service() {
             FreeTubeApp.ensureYtDlUpdated(application, force = false)
         }
 
-        val tempDir = File(cacheDir, "dl_${UUID.randomUUID()}").apply { mkdirs() }
+        val tempDir = DownloadTasks.folder(this, job.id).apply { mkdirs() }
         try {
-            val started = SystemClock.elapsedRealtime()
             downloadWithRetry(job, tempDir)
             val downloaded = SystemClock.elapsedRealtime()
 
@@ -400,8 +468,8 @@ class DownloadService : Service() {
             }
             DownloadTasks.remove(job.id)
             // Shown when the notification is expanded, to tell a slow network from a slow phone
-            val found = foundAfter[job.id] ?: 0
-            val times = "Finding it took ${found}s, downloading ${((downloaded - started) / 1000 - found).coerceAtLeast(0)}s" +
+            val found = (foundAt[job.id] ?: started) - started
+            val times = "Finding it took ${found / 1000}s, downloading ${(downloaded - started - found) / 1000}s" +
                 if (job.format == FORMAT_MP3) ", converting ${(converted - downloaded) / 1000}s" else ""
             Log.i("DownloadService", "$label: $times (converting ${converted - downloaded} ms)")
             notifyResult("$label saved", summary, times)
@@ -411,7 +479,7 @@ class DownloadService : Service() {
             Log.e("DownloadService", "Download error", e)
             fail(job, DownloadErrors.explain(e.message))
         } finally {
-            foundAfter.remove(job.id)
+            foundAt.remove(job.id)
             tempDir.deleteRecursively()
         }
     }
@@ -550,6 +618,7 @@ class DownloadService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         serviceScope.cancel()
+        running = false
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
