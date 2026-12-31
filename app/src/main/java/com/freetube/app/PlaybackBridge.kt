@@ -630,7 +630,9 @@ class PlaybackBridge(
 
                     // Scanning the page is the slow part, so do it on changes and every few seconds
                     const cssKey = location.href + window.__ftHideShorts + window.__ftHideComments + window.__ftHideRelated;
-                    if (cssKey !== lastCssKey || ++cssAge >= 4) {
+                    // YouTube can rebuild the page head, which drops our styles
+                    const lost = !document.getElementById('__ft_filters_style');
+                    if (lost || cssKey !== lastCssKey || ++cssAge >= 4) {
                         lastCssKey = cssKey;
                         cssAge = 0;
                         applyCssFilters();

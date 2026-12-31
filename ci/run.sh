@@ -16,23 +16,19 @@ len(){ adb shell dumpsys media_session | grep -A40 "FreeTubeSession" | grep -iE 
 dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-110 | sed "s/^/$1: /" >> $C; }
 C=out/checks.txt
 adb shell settings put global hide_error_dialogs 1
-adb shell am start -W -n $P/.MainActivity >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-sleep 6; node ci/cdp.mjs 9222 list >> $C
-TT(){ js "$1" "'$2: v='+new URLSearchParams(location.search).get('v')+' nav='+performance.timeOrigin.toFixed(0)+' closed='+window.__ftClosed+' h2='+((document.querySelector('ytm-slim-video-metadata-section-renderer h2')||{}).innerText||'').slice(0,40)" >> $C; }
-TT feed/you "warm page"
-view "https://www.youtube.com/results?search_query=lofi"; sleep 13
-adb shell input tap 540 700; for i in 1 2 3 4 5; do adb exec-out screencap -p > out/0$i-open.png; done; TT watch "first video"
-sleep 4; TT watch "first video settled"
-adb shell input keyevent 4; sleep 2; adb shell input tap 540 1300; sleep 4; TT watch "second video"; shot 06-second
-adb shell input keyevent 4; sleep 2; adb shell input tap 1000 1945; sleep 2; shot 07-closed; TT watch "after close"
-adb shell input tap 540 1300; sleep 3; TT watch "reopened same"; shot 08-reopened
-adb shell input keyevent 4; sleep 2; adb shell input tap 405 2269; sleep 8; shot 09-shorts; adb shell input tap 135 2269; sleep 9; node ci/cdp.mjs 9222 list >> $C
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 12; TT watch "after shorts"
-node ci/cdp.mjs 9222 watch ci/fake.js >/dev/null; sleep 1
-adb shell input swipe 540 600 540 200 250; sleep 5; js watch "'swipe up fs='+!!document.fullscreenElement" >> $C
-adb shell input swipe 1200 300 1200 900 250; sleep 5; js watch "'swipe down fs='+!!document.fullscreenElement+' scroll='+scrollY+' body='+document.body.className+' rect='+__ftPlayerRect()+' cls='+document.querySelector('#movie_player').className.slice(0,200)" >> $C
-adb shell input swipe 540 850 540 1450 300; sleep 3; shot 10-title-pull
-view "https://www.youtube.com/@MrBeast/posts"; sleep 12; node ci/cdp.mjs 9222 MrBeast ci/posts.js >> $C; node ci/cdp.mjs 9222 MrBeast -e "(()=>{const vis=()=>[...document.querySelectorAll('ytm-backstage-post-renderer')].filter(e=>e.offsetHeight>0).length;const o=location.pathname;__ftBrowseConfig(false,true,true);const own=vis();history.replaceState({},'','/feed/x');__ftBrowseConfig(false,true,true);const feed=vis();history.replaceState({},'',o);return 'hide posts: own tab visible='+own+' elsewhere visible='+feed})()" >> $C; shot 11-posts
+adb root; sleep 4
+mkdir -p /tmp/srv; for i in 1 2; do ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 90 -c:v libx264 -b:v 300k -minrate 300k -maxrate 300k -bufsize 600k -x264-params nal-hrd=cbr -pix_fmt yuv420p "/tmp/srv/Clip$i.mp4"; done
+python3 ci/slow.py >/tmp/srv.log 2>&1 &
+adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 24; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 9; shot 01-watch
+adb shell input keyevent 4; sleep 2; adb shell input tap 405 2269; for i in 1 2 3 4 5 6; do adb exec-out screencap -p > out/1$i-shorts.png; sleep 0.7; done
+adb shell input tap 135 2269; sleep 2
+for i in 1 2; do adb shell "am start-foreground-service -n $P/.DownloadService -a com.freetube.app.ACTION_DOWNLOAD --es extra_url 'http://10.0.2.2:8000/Clip$i.mp4' --es extra_title 'Clip $i' --es extra_format mp4 --es extra_quality 720" >/dev/null; done
+adb shell am start -n $P/.DownloadsActivity >/dev/null; sleep 22; shot 20-two
+echo "before cancel: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C
+adb shell input tap 997 390; sleep 4; shot 21-cancelled
+echo "after cancel: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C
+sleep 45; shot 22-done; echo "saved: $(adb shell ls /sdcard/Download/FreeTube | tr '\n' ' ') leftovers: $(adb shell ls /data/data/$P/cache | grep -c dl_)" >> $C
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob

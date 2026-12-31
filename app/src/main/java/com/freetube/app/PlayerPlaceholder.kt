@@ -14,7 +14,11 @@ import java.util.concurrent.Executors
  * Fills the player with the tapped video's thumbnail and title right away. The real page needs a
  * moment to load, and an empty screen in between is what makes opening a video feel slow.
  */
-class PlayerPlaceholder(private val root: View, private val player: WebView) {
+class PlayerPlaceholder(
+    private val root: View,
+    private val player: WebView,
+    private val onReady: () -> Unit
+) {
 
     private val image: ImageView = root.findViewById(R.id.ivPlaceholder)
     private val below: View = root.findViewById(R.id.placeholderBelow)
@@ -49,7 +53,10 @@ class PlayerPlaceholder(private val root: View, private val player: WebView) {
                         // Details are in. The picture stays until playback starts, but not for
                         // long: YouTube may be waiting for a tap on its own play button.
                         below.visibility = View.GONE
-                        main.postDelayed({ hide() }, 2500)
+                        main.postDelayed({
+                            hide()
+                            onReady()
+                        }, 2500)
                     } else {
                         main.postDelayed(this, 120)
                     }

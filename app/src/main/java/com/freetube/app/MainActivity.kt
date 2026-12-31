@@ -228,7 +228,9 @@ class MainActivity : AppCompatActivity() {
         val background = ContextCompat.getColor(this, R.color.bg_dark)
         webView.setBackgroundColor(background)
         browseWebView.setBackgroundColor(background)
-        placeholder = PlayerPlaceholder(findViewById(R.id.playerPlaceholder), webView)
+        placeholder = PlayerPlaceholder(findViewById(R.id.playerPlaceholder), webView) {
+            playerSpinner.visibility = View.GONE
+        }
         // Keep both pages' renderer from being slowed down or killed while the app is in use
         listOf(webView, browseWebView).forEach {
             it.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
