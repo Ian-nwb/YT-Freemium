@@ -481,8 +481,9 @@ class PlaybackBridge(
                         muteUntil = Date.now() + 8000;
                     }
                     if (!v.muted) return;
-                    const prompt = document.querySelector('.ytp-unmute');
-                    const prompting = Boolean(prompt && prompt.style.display !== 'none');
+                    const prompting = Array.from(document.querySelectorAll('.ytp-unmute')).some(function(el) {
+                        return el.style.display !== 'none';
+                    });
                     const justTouched = Date.now() - lastUserTouchMs < 1300;
                     if (!prompting && (Date.now() > muteUntil || justTouched)) return;
                     try { if (player && typeof player.unMute === 'function') player.unMute(); } catch (e) {}

@@ -67,7 +67,14 @@ class MiniPlayerController(
         }
     }
 
+    // All frames are in the parent's coordinates; its padding holds the system bars
     private val parent get() = card.parent as View
+    private val areaLeft get() = parent.paddingLeft.toFloat()
+    private val areaRight get() = (parent.width - parent.paddingRight).toFloat()
+    private val areaTop get() = parent.paddingTop + topInset
+    private val areaBottom get() = parent.height - parent.paddingBottom - bottomInset
+
+    private fun pageFrame() = RectF(videoRegion).apply { offset(player.left.toFloat(), player.top.toFloat()) }
 
     init {
         player.outlineProvider = null
@@ -125,7 +132,7 @@ class MiniPlayerController(
         player.outlineProvider = roundedOutline
         player.clipToOutline = true
         showButton()
-        if (animate) apply(RectF(videoRegion))
+        if (animate) apply(pageFrame())
         settle(animate)
     }
 
@@ -137,7 +144,7 @@ class MiniPlayerController(
         }
         active = false
         card.visibility = View.GONE
-        if (animate) moveTo(RectF(videoRegion)) { if (!active) reset() } else reset()
+        if (animate) moveTo(pageFrame()) { if (!active) reset() } else reset()
     }
 
     /** Fills a picture-in-picture window with just the video. */
@@ -177,15 +184,15 @@ class MiniPlayerController(
     }
 
     private fun cardWidth(): Float {
-        val room = minOf(parent.width, parent.height) - margin * 2
+        val room = minOf(areaRight - areaLeft, parent.height.toFloat()) - margin * 2
         return if (large) room else minOf(room, 212f * density)
     }
 
     private fun settle(animate: Boolean = true) {
         val w = cardWidth()
         val h = w * 9f / 16f
-        val left = if (dockLeft) margin else parent.width - margin - w
-        val top = if (dockTop) topInset + margin else parent.height - bottomInset - margin - h
+        val left = if (dockLeft) areaLeft + margin else areaRight - margin - w
+        val top = if (dockTop) areaTop + margin else areaBottom - margin - h
         val target = RectF(left, top, left + w, top + h)
         onMoved(dockLeft)
         if (animate) moveTo(target) else {
@@ -195,11 +202,10 @@ class MiniPlayerController(
     }
 
     private fun drop() {
-        val closeLine = parent.height - bottomInset
-        val offLeft = -frame.left / frame.width()
-        val offRight = (frame.right - parent.width) / frame.width()
+        val offLeft = (areaLeft - frame.left) / frame.width()
+        val offRight = (frame.right - areaRight) / frame.width()
         when {
-            frame.centerY() > closeLine -> onClose()
+            frame.centerY() > areaBottom -> onClose()
             offLeft > 0.4f || offRight > 0.4f -> stash(left = offLeft > offRight)
             else -> {
                 stashed = false
@@ -213,10 +219,10 @@ class MiniPlayerController(
     private fun stash(left: Boolean) {
         stashed = true
         dockLeft = left
-        val x = if (left) stashPeek - frame.width() else parent.width - stashPeek
+        val x = if (left) areaLeft + stashPeek - frame.width() else areaRight - stashPeek
         val top = frame.top.coerceIn(
-            topInset + margin,
-            max(topInset + margin, parent.height - bottomInset - margin - frame.height())
+            areaTop + margin,
+            max(areaTop + margin, areaBottom - margin - frame.height())
         )
         onMoved(dockLeft)
         moveTo(RectF(x, top, x + frame.width(), top + frame.height()))
@@ -266,8 +272,8 @@ class MiniPlayerController(
                 card.layoutParams = it as ViewGroup.LayoutParams
             }
         }
-        card.translationX = target.left
-        card.translationY = target.top
+        card.translationX = target.left - card.left
+        card.translationY = target.top - card.top
         val scale = minOf(target.width() / videoRegion.width(), target.height() / videoRegion.height())
         place(scale, target.centerX(), target.centerY())
         player.invalidateOutline()

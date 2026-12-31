@@ -19,7 +19,7 @@ adb shell input swipe 540 1700 540 700 300; sleep 3; shot 01-chips
 view "https://youtu.be/aqz-KE-bpKQ"; sleep 14; node ci/cdp.mjs 9222 list >> $C
 node ci/cdp.mjs 9222 watch ci/fake.js >> $C; sleep 2
 js watch "window.__log=[];const v0=document.querySelector('video');['pause','play'].forEach(e=>v0.addEventListener(e,()=>__log.push(e)));addEventListener('resize',()=>__log.push('resize '+innerWidth+'x'+innerHeight));document.querySelector('.ytp-cued-thumbnail-overlay')?.remove();document.querySelector('.ytp-large-play-button')?.remove();1"
-js watch "const u=document.createElement('div');u.className='ytp-unmute';document.querySelector('#movie_player').append(u);document.querySelector('video').muted=true;new Promise(r=>setTimeout(()=>{const x='unmute: muted='+document.querySelector('video').muted+' prompt='+getComputedStyle(u).display;u.remove();r(x)},2500))" >> $C
+js watch "const u=document.createElement('div');u.className='ytp-unmute';document.querySelector('#movie_player').append(u);document.querySelector('video').muted=true;new Promise(r=>setTimeout(()=>{const x='unmute: muted='+document.querySelector('video').muted+' mode='+__ftMode+' n='+document.querySelectorAll('.ytp-unmute').length+' prompt='+getComputedStyle(u).display;u.remove();r(x)},2500))" >> $C
 shot 02-watch
 LOG(){ js watch "'$1: size='+innerWidth+'x'+innerHeight+' paused='+document.querySelector('video').paused+' fs='+!!document.fullscreenElement+' events='+JSON.stringify(__log.splice(0))" >> $C; }
 LOG base
