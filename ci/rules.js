@@ -1,0 +1,1 @@
+(()=>{const o=[];const w=(rs)=>{for(const r of rs){if(r.cssRules&&!r.selectorText){w(r.cssRules);continue}const t=r.cssText||'';if(/chip-bar|chip-cloud|feed-filter/.test(r.selectorText||'')&&/top|position|sticky/.test(t)||/[^-]top: ?48px/.test(t))o.push(t.slice(0,330))}};for(const s of document.styleSheets){try{w(s.cssRules)}catch(e){o.push('XO '+s.href)}}return o.join('\n')})()

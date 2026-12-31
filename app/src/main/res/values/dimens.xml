@@ -1,6 +1,4 @@
 <resources>
     <dimen name="topbar_height">48dp</dimen>
     <dimen name="nav_height">52dp</dimen>
-    <dimen name="mini_height">60dp</dimen>
-    <dimen name="mini_video_width">107dp</dimen>
 </resources>
