@@ -85,8 +85,10 @@ object VideoLookup {
         }
         // The last one is slow, which is all the more reason to begin before it's asked for
         val file = File(File(app.cacheDir, "lookup"), "$id.json")
-        val answered = FreeTubeApp.ensureYtDlInitialized(app) &&
-            listOf(DownloadService.FAST_ARGS, DownloadService.FULL_ARGS).any { askEngine(app, id, file, it) }
+        // When YouTube holds back this network, FAST would only repeat the same question
+        val ways = if (DownloadErrors.isNetworkLimit(problem)) listOf(DownloadService.FULL_ARGS)
+        else listOf(DownloadService.FAST_ARGS, DownloadService.FULL_ARGS)
+        val answered = FreeTubeApp.ensureYtDlInitialized(app) && ways.any { askEngine(app, id, file, it) }
         return if (answered) Answer.Ready(file, problem) else Answer.Failed(problem)
     }
 

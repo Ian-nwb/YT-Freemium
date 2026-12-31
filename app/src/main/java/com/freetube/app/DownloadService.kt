@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
@@ -66,6 +67,8 @@ class DownloadService : Service() {
         private const val MAX_AT_ONCE = 3
         private val AUDIO_SOURCES = setOf("m4a", "webm", "opus", "ogg", "mp4", "mp3")
         private const val FRESH_ADDRESSES = 3
+        private const val MIX_SIZE = 50
+        private const val REFUSALS_IN_A_ROW = 3
 
         /**
          * visionos: how YouTube answers quickest. "dashy" splits a file into 10 MB parts, which can
@@ -367,6 +370,7 @@ class DownloadService : Service() {
                 is VideoLookup.Answer.Direct -> downloadDirectly(job, item, item.id, answer.found) ?: return
                 VideoLookup.Answer.NotAsked -> downloadDirectly(job, item, item.id, null) ?: return
             }
+            if (lookupFailed && DownloadErrors.isNetworkLimit(problem)) throw IOException(problem)
             slowBecause[job.id] = DownloadErrors.explain(problem)
         }
         downloadWithEngine(job, item, lookup, lookupFailed)
@@ -612,6 +616,10 @@ class DownloadService : Service() {
             prepareEngine(job)
             val request = YoutubeDLRequest(job.url).apply {
                 addOption("--flat-playlist")
+                // YouTube's own mixes never end
+                if (Uri.parse(job.url).getQueryParameter("list").orEmpty().startsWith("RD")) {
+                    addOption("--playlist-end", "$MIX_SIZE")
+                }
                 addOption("--yes-playlist")
                 addOption("--dump-single-json")
                 addOption("--no-warnings")
@@ -631,9 +639,10 @@ class DownloadService : Service() {
         val savedList = File(tempDir, "saved.txt")
         val saved = (if (savedList.exists()) savedList.readLines() else emptyList()).toMutableList()
         var lastError: Exception? = null
-        ids.forEachIndexed { i, id ->
+        var refusals = 0
+        for ((i, id) in ids.withIndex()) {
             val number = "%03d".format(i + 1)
-            if (number in saved) return@forEachIndexed
+            if (number in saved) continue
             if (job.id in cancelled) throw InterruptedException()
             position[job.id] = (i + 1) to ids.size
             // Asking about the next one meanwhile, so it can begin right away
@@ -641,16 +650,21 @@ class DownloadService : Service() {
             try {
                 process(job, Item(YouTubeUrls.watch(id), id, File(tempDir, number), namePrefix = "$number - "))
                 saved += number
+                refusals = 0
                 savedList.appendText("$number\n")
             } catch (e: Exception) {
                 if (job.id in cancelled) throw e
                 Log.w("DownloadService", "Skipping $id", e)
                 lastError = e
+                // YouTube is holding back this network, and asking on and on only makes that last longer
+                refusals = if (DownloadErrors.isNetworkLimit(e.message)) refusals + 1 else 0
+                if (refusals == REFUSALS_IN_A_ROW) break
             }
         }
         if (saved.isEmpty()) throw lastError ?: IOException("Nothing could be downloaded")
         val missing = ids.size - saved.size
-        return "${saved.size} files are in ${folderFor(job.format)}" + if (missing > 0) ". $missing couldn't be downloaded." else ""
+        return "${saved.size} of ${ids.size} files are in ${folderFor(job.format)}" +
+            if (missing > 0) ". The rest failed: ${DownloadErrors.explain(lastError?.message)}" else ""
     }
 
     /** Failed downloads stay on the page so they can be retried. */

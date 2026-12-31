@@ -10,13 +10,9 @@ W="https://m.youtube.com/watch?v="; R=dQw4w9WgXcQ
 adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 3
 say "0 right after install, m4a"; dl $W$R m4a best Rick; sleep 45
 adb shell am force-stop com.google.android.apps.nexuslauncher
-E=/data/data/$P/no_backup/youtubedl-android; N=$(adb shell pm path $P | head -1 | sed 's/package://;s#/base.apk##' | tr -d '\r'); L=$(adb shell ls -d $N/lib/* | tr -d '\r')
-cat > /tmp/b.sh <<X
-export LD_LIBRARY_PATH=$E/packages/python/usr/lib:$E/packages/ffmpeg/usr/lib PYTHONHOME=$E/packages/python/usr SSL_CERT_FILE=$E/packages/python/usr/etc/tls/cert.pem HOME=/data/local/tmp
-for u in "https://m.youtube.com/playlist?list=PL4lCao7KL_QFVb7Iudeipvc2BCavECqzc" "https://www.youtube.com/playlist?list=PLzH6n4zXuckpfMu_4Ff8E7Z1behQks5ba" "https://m.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf" "https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ"; do echo "== \$u"; $L/libpython.so $E/yt-dlp/yt-dlp --flat-playlist --yes-playlist --dump-single-json --js-runtimes quickjs:$L/libqjs.so --playlist-end 4 "\$u" 2>&1 | cut -c1-700; done
-X
-adb push /tmp/b.sh /data/local/tmp/b.sh; adb shell sh /data/local/tmp/b.sh >> $C 2>&1
-say "5 playlist"; dl "https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ" m4a best List --ez extra_is_playlist true; sleep 20; adb shell am start -n $P/.DownloadsActivity >/dev/null; sleep 4; shot 01; sleep 50; shot 02; adb shell input keyevent BACK
+adb shell am force-stop com.google.android.apps.nexuslauncher
+for f in m4a mp4; do adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 10; say "1 $f from nothing"; dl $W$R $f 720 Rick; sleep 14; done
+say "5 playlist"; dl "https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ" m4a best List --ez extra_is_playlist true; sleep 20; adb shell am start -n $P/.DownloadsActivity >/dev/null; sleep 4; shot 01; sleep 20; adb shell cmd statusbar expand-notifications; sleep 3; shot 02; adb shell cmd statusbar collapse; adb shell input keyevent BACK
 adb shell am start -a android.intent.action.VIEW -d "https://youtu.be/$R" $P >/dev/null; sleep 14
 adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml /tmp/u.xml
 XY=$(python3 -c "
