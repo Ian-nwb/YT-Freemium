@@ -1454,6 +1454,7 @@ class MainActivity : AppCompatActivity() {
     /** Long-press menu for a video in the feed. */
     private fun showVideoMenu(url: String, title: String) {
         val name = title.ifBlank { "YouTube video" }
+        VideoLookup.prefetch(application, url)
         val actions = arrayOf("Play", "Download MP3", "Download MP4 (720p)", "Share")
         MaterialAlertDialogBuilder(this)
             .setTitle(name)
@@ -1560,6 +1561,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         suppressPip = false
         updatePipParams()
+        DownloadService.resumeInterrupted(this)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -1615,7 +1617,6 @@ class MainActivity : AppCompatActivity() {
     private fun showOptionsSheet() {
         val dialog = BottomSheetDialog(this)
         val view = layoutInflater.inflate(R.layout.sheet_download, null)
-        FreeTubeApp.prepareForDownloads(application)
         dialog.setContentView(view)
 
         val chipGroupMode = view.findViewById<ChipGroup>(R.id.chipGroupMode)
@@ -2027,6 +2028,8 @@ class MainActivity : AppCompatActivity() {
         }
         val isVideo = isVideoUrl(url)
         val isPlaylist = isPlaylistUrl(url)
+        // Most of a download's start can already happen while the sheet is open
+        if (isVideo) VideoLookup.prefetch(application, url) else FreeTubeApp.prepareForDownloads(application)
         if (isVideo || isPlaylist) {
             downloadSection.visibility = View.VISIBLE
             tvTitle.text = sheetTitle

@@ -51,6 +51,7 @@ object Mp3Encoder {
             Piece(frames * i / count, if (i < count - 1) frames * (i + 1) / count else null)
         }
         val parts = pieces.indices.map { File(target.parentFile, "${target.name}.$it.piece") }
+        val joined = File(target.path + ".joining")
         try {
             val jobs = pieces.mapIndexed { i, piece ->
                 workers.submit(Callable { encodePiece(context, jobId, source, piece, parts[i]) })
@@ -62,14 +63,14 @@ object Mp3Encoder {
                 running[jobId]?.toList()?.forEach { it.destroy() }
                 throw e.cause ?: e
             }
-            target.outputStream().buffered(1 shl 16).use { out ->
+            // Under its real name only once complete, in case the app is closed halfway
+            joined.outputStream().buffered(1 shl 16).use { out ->
                 out.write(tag(title, artist))
                 pieces.forEachIndexed { i, piece -> copyFrames(parts[i], piece, out) }
             }
-        } catch (e: Exception) {
-            target.delete()
-            throw e
+            if (!joined.renameTo(target)) throw IOException("Could not finish the MP3")
         } finally {
+            joined.delete()
             parts.forEach { it.delete() }
         }
     }
