@@ -2,16 +2,21 @@ package com.freetube.app
 
 import android.content.Context
 import android.util.Log
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.zip.ZipInputStream
 
 /**
  * Keeps yt-dlp current. The library's own updater asks GitHub's API, which only allows 60 requests
  * an hour per network. Phones on mobile data share one, so it often failed and left people with an
  * engine YouTube no longer accepts. Plain release links have no such limit.
+ *
+ * yt-dlp ships as one zip, which Python has to compile again on every start. Unpacked into a folder,
+ * the compiled files are kept and it starts about three times faster.
  */
 object DownloadEngine {
 
@@ -20,8 +25,8 @@ object DownloadEngine {
     private const val RELEASES = "https://github.com/yt-dlp/yt-dlp-nightly-builds/releases"
     private val TAG_FORMAT = Regex("""\d{4}\.\d{2}\.\d{2}(\.\d+)?""")
 
-    // Same file and version key as the library uses
-    private fun binary(context: Context) =
+    // Same place and version key as the library uses. Python runs a folder just like a file.
+    private fun engine(context: Context) =
         File(context.noBackupFilesDir, "youtubedl-android/yt-dlp/yt-dlp")
 
     private fun prefs(context: Context) =
@@ -29,24 +34,35 @@ object DownloadEngine {
 
     fun installedVersion(context: Context): String? = prefs(context).getString("dlpVersion", null)
 
-    /** Call before the library starts: it only unpacks the built-in engine when none is there. */
-    fun preferBundled(context: Context) {
+    /** Call before the library starts: it puts its own old engine in place when it finds none. */
+    fun prepare(context: Context) {
         val bundled = try {
             context.assets.open("engine_version.txt").use { it.readBytes().decodeToString().trim() }
         } catch (_: IOException) {
-            return
+            null
         }
+        val target = engine(context)
         val installed = installedVersion(context)
         // Versions are dates, so text order is age order
-        if (installed != null && installed >= bundled && binary(context).exists()) return
-        binary(context).delete()
-        prefs(context).edit().putString("dlpVersion", bundled).apply()
+        val current = installed != null && (bundled == null || installed >= bundled)
+        if (File(target, "__main__.py").exists() && (current || bundled == null)) return
+
+        if (current && target.isFile) {
+            // Updated by an earlier version of this app, which kept the zip
+            install(context, target.readBytes(), installed)
+        } else {
+            val raw = context.resources.getIdentifier("ytdlp", "raw", context.packageName)
+            install(context, context.resources.openRawResource(raw).use { it.readBytes() }, bundled)
+        }
     }
 
+    class Fresh(val version: String, val zip: ByteArray)
+
+    /** Null when the newest version is already here. Slow, so downloads can go on meanwhile. */
     @Throws(IOException::class)
-    fun update(context: Context): Update {
+    fun fetchUpdate(context: Context): Fresh? {
         val tag = latestTag()
-        if (tag == installedVersion(context) && binary(context).exists()) return Update.ALREADY_CURRENT
+        if (tag == installedVersion(context)) return null
 
         val bytes = fetch("$RELEASES/download/$tag/yt-dlp")
         val expected = fetch("$RELEASES/download/$tag/SHA2-256SUMS").decodeToString().lines()
@@ -55,18 +71,40 @@ object DownloadEngine {
             ?: throw IOException("No checksum for yt-dlp $tag")
         val actual = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         if (!actual.equals(expected, ignoreCase = true)) throw IOException("yt-dlp $tag arrived damaged")
+        return Fresh(tag, bytes)
+    }
 
-        val target = binary(context)
-        target.parentFile?.mkdirs()
+    /** Only while no download is using the engine. */
+    @Throws(IOException::class)
+    fun install(context: Context, zip: ByteArray, version: String?) {
+        val target = engine(context)
         val fresh = File(target.parentFile, "yt-dlp.new")
-        fresh.writeBytes(bytes)
-        if (!fresh.renameTo(target)) {
-            fresh.delete()
-            throw IOException("Could not replace the engine")
+        fresh.deleteRecursively()
+        fresh.mkdirs()
+        // A line that names Python comes before the zip itself
+        val start = (0 until zip.size - 4).firstOrNull {
+            zip[it] == 'P'.code.toByte() && zip[it + 1] == 'K'.code.toByte() &&
+                zip[it + 2] == 3.toByte() && zip[it + 3] == 4.toByte()
+        } ?: throw IOException("Not an engine file")
+        val root = fresh.canonicalPath + File.separator
+        ZipInputStream(ByteArrayInputStream(zip, start, zip.size - start)).use { input ->
+            while (true) {
+                val entry = input.nextEntry ?: break
+                val file = File(fresh, entry.name)
+                if (!file.canonicalPath.startsWith(root)) throw IOException("Unexpected path in the engine")
+                if (entry.isDirectory) {
+                    file.mkdirs()
+                } else {
+                    file.parentFile?.mkdirs()
+                    file.outputStream().use { input.copyTo(it) }
+                }
+            }
         }
-        prefs(context).edit().putString("dlpVersion", tag).apply()
-        Log.i("DownloadEngine", "Updated yt-dlp to $tag")
-        return Update.DONE
+        if (!File(fresh, "__main__.py").exists()) throw IOException("The engine is incomplete")
+        target.deleteRecursively()
+        if (!fresh.renameTo(target)) throw IOException("Could not replace the engine")
+        prefs(context).edit().putString("dlpVersion", version).apply()
+        Log.i("DownloadEngine", "Installed yt-dlp $version")
     }
 
     /** "latest" redirects to the newest release, whose address ends in its version. */

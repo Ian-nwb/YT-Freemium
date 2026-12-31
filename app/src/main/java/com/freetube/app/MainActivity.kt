@@ -1615,6 +1615,7 @@ class MainActivity : AppCompatActivity() {
     private fun showOptionsSheet() {
         val dialog = BottomSheetDialog(this)
         val view = layoutInflater.inflate(R.layout.sheet_download, null)
+        FreeTubeApp.prepareForDownloads(application)
         dialog.setContentView(view)
 
         val chipGroupMode = view.findViewById<ChipGroup>(R.id.chipGroupMode)
