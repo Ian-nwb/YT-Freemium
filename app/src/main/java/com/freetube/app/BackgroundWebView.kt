@@ -24,6 +24,7 @@ class BackgroundWebView @JvmOverloads constructor(
     var canPullDownMinimize: Boolean = false
 
     var onPullDownToMiniPlayer: (() -> Unit)? = null
+    var onSwipeUpToFullscreen: (() -> Unit)? = null
 
     /** While docked the view is only a picture; touches fall through to the mini player bar. */
     var acceptsTouch: Boolean = true
@@ -59,6 +60,12 @@ class BackgroundWebView @JvmOverloads constructor(
     private val density = context.resources.displayMetrics.density
     private val pullThresholdPx = 85f * density
 
+    // The title sits right under the video; pulling it down docks the player too, at the page top
+    private val titleHeightPx = 96f * density
+    private val swipeUpThresholdPx = 60f * density
+
+    private var startedOnVideo = false
+    private var fullscreenOnRelease = false
     private var trackingPull = false
     private var pullTriggered = false
     private var startX = 0f
@@ -71,30 +78,32 @@ class BackgroundWebView @JvmOverloads constructor(
     fun injectTouch(event: MotionEvent): Boolean = super.dispatchTouchEvent(event)
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            pullTriggered = false
+            fullscreenOnRelease = false
+        }
         if (canPullDownMinimize && onPullDownToMiniPlayer != null) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.x
                     startY = event.y
-                    pullTriggered = false
-                    trackingPull = startY <= playerBottomPx
+                    startedOnVideo = startY <= playerBottomPx
+                    trackingPull = startedOnVideo ||
+                        (scrollY == 0 && startY <= playerBottomPx + titleHeightPx)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (trackingPull && !pullTriggered) {
                         val dx = event.x - startX
                         val dy = event.y - startY
                         if (dy > pullThresholdPx && dy > abs(dx) * 1.5f) {
-                            pullTriggered = true
-                            trackingPull = false
-                            // Cancel touch in WebView so it doesn't register a stray tap/scroll
-                            val cancelEvent = MotionEvent.obtain(event).apply {
-                                action = MotionEvent.ACTION_CANCEL
-                            }
-                            super.onTouchEvent(cancelEvent)
-                            cancelEvent.recycle()
+                            takeOver(event)
                             onPullDownToMiniPlayer?.invoke()
                             return true
-                        } else if (dy < -24f * density || abs(dx) > 40f * density) {
+                        } else if (startedOnVideo && dy < -swipeUpThresholdPx && -dy > abs(dx) * 1.5f) {
+                            takeOver(event)
+                            fullscreenOnRelease = true
+                            return true
+                        } else if ((!startedOnVideo && dy < -24f * density) || abs(dx) > 40f * density) {
                             trackingPull = false
                         }
                     }
@@ -106,7 +115,28 @@ class BackgroundWebView @JvmOverloads constructor(
         } else {
             trackingPull = false
         }
+        // The finger is still down after a pull was recognised; the page must not see the rest
+        if (pullTriggered) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                pullTriggered = false
+                // Going fullscreen sends the page a tap, which must not mix with this finger
+                if (fullscreenOnRelease && event.actionMasked == MotionEvent.ACTION_UP) {
+                    fullscreenOnRelease = false
+                    post { onSwipeUpToFullscreen?.invoke() }
+                }
+            }
+            return true
+        }
         return super.onTouchEvent(event)
+    }
+
+    /** Ends the page's own handling of this touch, so it doesn't also scroll or tap. */
+    private fun takeOver(event: MotionEvent) {
+        pullTriggered = true
+        trackingPull = false
+        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+        super.onTouchEvent(cancel)
+        cancel.recycle()
     }
 
     override fun dispatchWindowVisibilityChanged(visibility: Int) {

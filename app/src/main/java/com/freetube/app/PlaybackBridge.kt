@@ -825,6 +825,42 @@ class PlaybackBridge(
                     ftGain.gain.value = boost;
                 }
 
+                // The topic chips under the video stick at header height + video height. The header is
+                // hidden, so without this they float 48px too low. Matches any bar placed that way.
+                function closeWatchGap() {
+                    if (location.pathname !== '/watch') return;
+                    const box = document.querySelector('#player-container-id');
+                    let edge = box ? box.getBoundingClientRect().bottom : 0;
+                    if (edge < 60) {
+                        const spare = document.querySelector('.player-placeholder');
+                        edge = spare ? spare.offsetHeight : 0;
+                    }
+                    if (edge < 60 || edge > innerHeight * 0.8) return;
+                    document.querySelectorAll('[data-ft-stick]').forEach(function(el) {
+                        el.style.setProperty('top', edge + 'px', 'important');
+                    });
+                    [20, 60, 100].forEach(function(below) {
+                        document.elementsFromPoint(innerWidth / 2, edge + below).forEach(function(hit) {
+                            for (let el = hit; el && el !== document.body; el = el.parentElement) {
+                                if (el.hasAttribute('data-ft-stick')) return;
+                                const cs = getComputedStyle(el);
+                                if (cs.position !== 'sticky' && cs.position !== 'fixed') continue;
+                                const extra = parseFloat(cs.top) - edge;
+                                if (extra >= 40 && extra <= 56) {
+                                    el.setAttribute('data-ft-stick', '');
+                                    el.style.setProperty('top', edge + 'px', 'important');
+                                }
+                            }
+                        });
+                    });
+                }
+                let gapQueued = false;
+                origWinAdd.call(window, 'scroll', function() {
+                    if (gapQueued) return;
+                    gapQueued = true;
+                    setTimeout(function() { gapQueued = false; closeWatchGap(); }, 100);
+                }, { passive: true });
+
                 let lastFullscreen = false;
                 function syncFullscreen() {
                     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
@@ -878,6 +914,7 @@ class PlaybackBridge(
                     tryAutoSkipAd();
                     preventIdlePause();
                     syncFullscreen();
+                    closeWatchGap();
                     tickCount++;
                     if (location.href !== lastUrl || document.title !== lastTitle) {
                         lastUrl = location.href;

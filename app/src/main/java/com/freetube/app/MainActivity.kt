@@ -157,7 +157,7 @@ class MainActivity : AppCompatActivity() {
     private var autoSkipAdsEnabled: Boolean = true
     private var noIdlePauseEnabled: Boolean = true
     private var noPreviewEnabled: Boolean = true
-    private var swipeGesturesEnabled: Boolean = true
+    private var swipeGesturesEnabled: Boolean = false
     private var screenLockFeatureEnabled: Boolean = false
     private var audioFxEnabled: Boolean = false
     private var eqPreset: String = EQ_FLAT
@@ -255,7 +255,7 @@ class MainActivity : AppCompatActivity() {
         autoSkipAdsEnabled = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
         noIdlePauseEnabled = prefs.getBoolean(KEY_NO_IDLE_PAUSE, true)
         noPreviewEnabled = prefs.getBoolean(KEY_NO_PREVIEW, true)
-        swipeGesturesEnabled = prefs.getBoolean(KEY_SWIPE_GESTURES, true)
+        swipeGesturesEnabled = prefs.getBoolean(KEY_SWIPE_GESTURES, false)
         screenLockFeatureEnabled = prefs.getBoolean(KEY_SCREEN_LOCK_ENABLED, false)
         audioFxEnabled = prefs.getBoolean(KEY_AUDIO_FX_ENABLED, false)
         eqPreset = prefs.getString(KEY_EQ_PRESET, EQ_FLAT) ?: EQ_FLAT
@@ -340,6 +340,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFullscreenGestures() {
         fullscreenContainer.gesturesEnabled = swipeGesturesEnabled
+        fullscreenContainer.onSwipeDown = { webView.webChromeClient?.onHideCustomView() }
         fullscreenContainer.gestureListener = object : FullscreenGestureLayout.GestureListener {
             override fun onBrightnessDelta(deltaFraction: Float) {
                 if (brightnessLevel < 0f) {
@@ -722,6 +723,12 @@ class MainActivity : AppCompatActivity() {
         webView.onPullDownToMiniPlayer = {
             if (playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
         }
+        webView.onSwipeUpToFullscreen = {
+            if (playerState == PlayerState.EXPANDED && customView == null) {
+                fullscreenByRotation = false
+                tapIntoFullscreen()
+            }
+        }
         webView.holdSize = { isInPictureInPictureMode }
         fullscreenContainer.holdSize = { isInPictureInPictureMode }
 
@@ -794,10 +801,14 @@ class MainActivity : AppCompatActivity() {
                 return@postDelayed
             }
             fullscreenByRotation = true
-            webView.evaluateJavascript("!!(window.__ftArmFullscreen && window.__ftArmFullscreen());") { armed ->
-                if (armed == "true") dispatchNativeTap(0.5f, 0.5f)
-            }
+            tapIntoFullscreen()
         }, 300)
+    }
+
+    private fun tapIntoFullscreen() {
+        webView.evaluateJavascript("!!(window.__ftArmFullscreen && window.__ftArmFullscreen());") { armed ->
+            if (armed == "true") dispatchNativeTap(0.5f, 0.5f)
+        }
     }
 
     private fun playVideo(url: String) {
@@ -1865,6 +1876,10 @@ class MainActivity : AppCompatActivity() {
         quality: String,
         isPlaylist: Boolean
     ) {
+        if (DownloadTasks.isActive(url, format, isPlaylist)) {
+            Toast.makeText(this, "Already downloading. See Downloads.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val intent = Intent(this, DownloadService::class.java).apply {
             action = DownloadService.ACTION_DOWNLOAD
             putExtra(DownloadService.EXTRA_URL, url)
@@ -1875,7 +1890,7 @@ class MainActivity : AppCompatActivity() {
         }
         ContextCompat.startForegroundService(this, intent)
         val kind = if (isPlaylist) "${format.uppercase()} playlist" else format.uppercase()
-        Toast.makeText(this, "Downloading $kind… check notifications", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Downloading $kind. See progress in Downloads.", Toast.LENGTH_SHORT).show()
     }
 
     private fun syncPlaybackService(
@@ -2005,7 +2020,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_SPONSOR_BLOCK = "sponsor_block_enabled"
         private const val DATA_SAME = "same"
         private const val KEY_NO_PREVIEW = "no_preview_enabled"
-        private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
+        private const val KEY_SWIPE_GESTURES = "swipe_gestures_opt_in"
         private const val KEY_SCREEN_LOCK_ENABLED = "screen_lock_opt_in"
         private const val KEY_AUDIO_FX_ENABLED = "audio_fx_enabled"
         private const val KEY_EQ_PRESET = "eq_preset"

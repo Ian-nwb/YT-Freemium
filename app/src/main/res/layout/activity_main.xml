@@ -380,7 +380,7 @@
         android:layout_marginBottom="72dp"
         android:contentDescription="Controls and downloads"
         android:elevation="10dp"
-        app:backgroundTint="@color/surface_elevated"
+        app:backgroundTint="@color/accent_crimson"
         app:fabSize="mini"
         app:srcCompat="@drawable/ic_tune"
         app:tint="@color/text_primary" />

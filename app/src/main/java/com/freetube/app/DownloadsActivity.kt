@@ -2,6 +2,7 @@ package com.freetube.app
 
 import android.content.ComponentName
 import android.content.ContentUris
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -41,10 +42,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -75,6 +81,15 @@ class DownloadsActivity : AppCompatActivity() {
 
     private val items = mutableListOf<DownloadedItem>()
     private val adapter = DownloadsAdapter()
+    private val tasksAdapter = DownloadTasksAdapter(
+        onCancel = { sendToService(DownloadService.ACTION_CANCEL, it) },
+        onRetry = {
+            DownloadTasks.remove(it.id)
+            sendToService(DownloadService.ACTION_DOWNLOAD, it)
+        },
+        loadThumb = ::loadTaskThumb
+    )
+    private var watcher: Job? = null
     private lateinit var positions: PlaybackPositions
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -147,12 +162,24 @@ class DownloadsActivity : AppCompatActivity() {
         })
 
         recycler.layoutManager = LinearLayoutManager(this)
-        recycler.adapter = adapter
+        recycler.adapter = ConcatAdapter(tasksAdapter, adapter)
+        (recycler.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
     }
 
     override fun onStart() {
         super.onStart()
         loadDownloads()
+        watcher = MainScope().launch {
+            var running = DownloadTasks.active.size
+            DownloadTasks.tasks.collect { tasks ->
+                tasksAdapter.submitList(tasks)
+                // One fewer running means a file was just saved
+                val now = tasks.count { it.state != DownloadTask.State.FAILED }
+                if (now < running) loadDownloads()
+                running = now
+                updateListState(tasks.size)
+            }
+        }
         val token = SessionToken(this, ComponentName(this, OfflinePlayerService::class.java))
         val future = MediaController.Builder(this, token).buildAsync()
         controllerFuture = future
@@ -167,6 +194,7 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        watcher?.cancel()
         handler.removeCallbacks(seekUpdater)
         playerView.player = null
         controller?.removeListener(playerListener)
@@ -308,9 +336,46 @@ class DownloadsActivity : AppCompatActivity() {
         }
 
         adapter.notifyDataSetChanged()
-        tvCount.text = resources.getQuantityString(R.plurals.item_count, items.size, items.size)
-        tvEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
-        recycler.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        updateListState(DownloadTasks.tasks.value.size)
+    }
+
+    private fun updateListState(taskCount: Int) {
+        val saved = resources.getQuantityString(R.plurals.item_count, items.size, items.size)
+        val active = DownloadTasks.active.size
+        tvCount.text = if (active > 0) "$active downloading • $saved" else saved
+        val empty = items.isEmpty() && taskCount == 0
+        tvEmpty.visibility = if (empty) View.VISIBLE else View.GONE
+        recycler.visibility = if (empty) View.GONE else View.VISIBLE
+    }
+
+    private fun sendToService(action: String, task: DownloadTask) {
+        val intent = Intent(this, DownloadService::class.java)
+            .setAction(action)
+            .putExtra(DownloadService.EXTRA_TASK_ID, task.id)
+            .putExtra(DownloadService.EXTRA_URL, task.url)
+            .putExtra(DownloadService.EXTRA_TITLE, task.title)
+            .putExtra(DownloadService.EXTRA_FORMAT, task.format)
+            .putExtra(DownloadService.EXTRA_QUALITY, task.quality)
+            .putExtra(DownloadService.EXTRA_IS_PLAYLIST, task.isPlaylist)
+        // Cancelling posts no notification of its own, so it must not promise a foreground service
+        if (action == DownloadService.ACTION_DOWNLOAD) ContextCompat.startForegroundService(this, intent)
+        else startService(intent)
+    }
+
+    private fun loadTaskThumb(videoId: String, onReady: (Bitmap) -> Unit) {
+        imageCache.get(videoId)?.let {
+            onReady(it)
+            return
+        }
+        if (images.isShutdown) return
+        images.execute {
+            val bytes = Thumbnails.fetch(videoId) ?: return@execute
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
+            handler.post {
+                imageCache.put(videoId, bitmap)
+                onReady(bitmap)
+            }
+        }
     }
 
     private fun confirmDelete(item: DownloadedItem) {

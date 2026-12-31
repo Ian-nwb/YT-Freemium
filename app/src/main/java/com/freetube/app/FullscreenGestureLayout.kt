@@ -24,7 +24,11 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     }
 
     var gestureListener: GestureListener? = null
-    var gesturesEnabled: Boolean = true
+    var gesturesEnabled: Boolean = false
+
+    /** Swiping down leaves fullscreen when the brightness and volume swipes are off. */
+    var onSwipeDown: (() -> Unit)? = null
+    private var leaving = false
 
     /** See [BackgroundWebView.holdSize]: fullscreen video must not be resized by picture-in-picture. */
     var holdSize: () -> Boolean = { false }
@@ -54,7 +58,24 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     private var isLeftSide = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (!gesturesEnabled || gestureListener == null) return super.onInterceptTouchEvent(ev)
+        if (!gesturesEnabled || gestureListener == null) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    leaving = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.y - downY
+                    // Not from the very top, where a swipe opens the system bars
+                    if (downY > height * 0.12f && dy > height * 0.18f && dy > abs(ev.x - downX) * 1.5f) {
+                        leaving = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -81,6 +102,13 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (leaving) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                leaving = false
+                onSwipeDown?.invoke()
+            }
+            return true
+        }
         if (!isDraggingVertical) return super.onTouchEvent(event)
 
         when (event.actionMasked) {

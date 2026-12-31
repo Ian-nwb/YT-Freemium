@@ -11,14 +11,19 @@ object Thumbnails {
     fun file(context: Context, fileName: String): File =
         File(File(context.filesDir, "thumbs").apply { mkdirs() }, fileName.hashCode().toUInt().toString(16) + ".jpg")
 
+    fun fetch(videoId: String): ByteArray? = try {
+        val conn = URL("https://i.ytimg.com/vi/$videoId/mqdefault.jpg").openConnection() as HttpURLConnection
+        conn.connectTimeout = 5000
+        conn.readTimeout = 5000
+        conn.inputStream.use { it.readBytes() }.takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    }
+
     /** A missing thumbnail must never fail a download, so problems are ignored. */
     fun save(context: Context, videoId: String, fileName: String) {
         try {
-            val conn = URL("https://i.ytimg.com/vi/$videoId/mqdefault.jpg").openConnection() as HttpURLConnection
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            val bytes = conn.inputStream.use { it.readBytes() }
-            if (bytes.isNotEmpty()) file(context, fileName).writeBytes(bytes)
+            fetch(videoId)?.let { file(context, fileName).writeBytes(it) }
         } catch (_: Exception) {
         }
     }
