@@ -980,7 +980,8 @@ class PlaybackBridge(
                 };
 
                 // Panels and menus that lie over the watch page and slide shut themselves
-                const COVERS = 'ytm-engagement-panel, bottom-sheet-container, panel-container, [role="dialog"]';
+                const COVERS = 'ytm-engagement-panel, bottom-sheet-container, panel-container,' +
+                    ' [role="dialog"]:not(.error-screen-interstitial)';
                 window.__ftCovered = function(x, y) {
                     const el = document.elementFromPoint(x * innerWidth, y * innerWidth);
                     return Boolean(el && el.closest && el.closest(COVERS));

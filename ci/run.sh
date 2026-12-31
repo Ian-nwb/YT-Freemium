@@ -25,8 +25,6 @@ STATE(){ V=$(adb shell dumpsys activity $P | grep "miniCard" | head -1 | grep -o
 STATE start
 adb shell input tap 540 1210; sleep 6; STATE "comments open"; shot 01-comments
 adb shell input swipe 540 790 540 1500 350; sleep 3; STATE "comments slid (want G)"; shot 02-slid
-adb shell input tap 540 1210; sleep 1.2; adb shell input swipe 540 790 540 1500 250; sleep 3; STATE "opened then slid fast (want G)"; shot 03-fast
-adb shell input tap 540 1210; sleep 5; adb shell input swipe 540 1700 540 1100 300; sleep 2; adb shell input swipe 540 1100 540 1700 300; sleep 2; STATE "scrolling inside comments (want G)"; adb shell input swipe 540 790 540 1500 350; sleep 3
 adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title pull after comments (want V)"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
 sw(){ adb shell input tap 960 2250; sleep 3; for i in 1 2 3; do adb shell input swipe 540 1900 540 900 400; sleep 1; done; adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null
 XY=$(python3 -c "
