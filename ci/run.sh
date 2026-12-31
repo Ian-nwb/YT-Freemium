@@ -15,11 +15,11 @@ st(){ js watch "(()=>{const v=document.querySelector('video');return '$1: paused
 view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
 node ci/cdp.mjs 9222 watch ci/fake.js >> $C; sleep 4; st expanded; shot 01-watch
 geo(){ adb shell dumpsys activity $P | grep -E "BackgroundWebView|browseArea|bottomNav|rootContainer|topBar|mResumed|mIsInPictureInPictureMode" | head -12 >> $C; echo "== $1" >> $C; }
-adb shell input keyevent 3; sleep 3; shot 02-pip-exp-3s; sleep 8; shot 03-pip-exp-11s; geo pip-exp; st pip-exp
-adb shell am start -n $P/.MainActivity; sleep 3; shot 04-back-3s; sleep 8; shot 05-back-11s; geo back
+adb shell input keyevent 3; sleep 3; shot 02-pip-exp-3s; sleep 8; shot 03-pip-exp-11s; js watch "(()=>{const b=document.querySelector('video').getBoundingClientRect();return 'pip video '+[b.left,b.top,b.width,b.height].join(',')+' of '+innerWidth+'x'+innerHeight})()" >> $C; st pip-exp
+adb shell am start -n $P/.MainActivity; sleep 3; shot 04-back-3s; sleep 8; shot 05-back-11s; true;
 adb shell input swipe 540 250 540 900 250; sleep 3
-adb shell input keyevent 3; sleep 3; shot 06-pip-mini-3s; sleep 8; shot 07-pip-mini-11s; geo pip-mini
-adb shell am start -n $P/.MainActivity; sleep 3; shot 08-back-3s; sleep 8; shot 09-back-11s; geo back-mini
+adb shell input keyevent 3; sleep 3; shot 06-pip-mini-3s; sleep 8; shot 07-pip-mini-11s; true;
+adb shell am start -n $P/.MainActivity; sleep 3; shot 08-back-3s; sleep 8; shot 09-back-11s; true;
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob

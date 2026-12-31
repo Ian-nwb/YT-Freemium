@@ -435,7 +435,7 @@ class PlaybackBridge(
                         'html.__ft_mini_player #movie_player' +
                         '{ position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; z-index: 99999 !important; background: #000 !important; }\n' +
                         'html.__ft_mini_player video' +
-                        '{ width: 100% !important; height: 100% !important; object-fit: contain !important; left: 0 !important; top: 0 !important; }\n';
+                        '{ position: fixed !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; left: 0 !important; top: 0 !important; transform: none !important; }\n';
 
                     let styleEl = document.getElementById(styleId);
                     if (!rules) {
