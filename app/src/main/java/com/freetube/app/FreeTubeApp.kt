@@ -52,6 +52,7 @@ class FreeTubeApp : Application() {
             synchronized(initLock) {
                 if (isYtDlInitialized) return true
                 return try {
+                    DownloadEngine.preferBundled(app)
                     YoutubeDL.getInstance().init(app)
                     FFmpeg.getInstance().init(app)
                     isYtDlInitialized = true
@@ -65,19 +66,14 @@ class FreeTubeApp : Application() {
             }
         }
 
-        fun hasUpdatedYtDl(context: Context): Boolean {
-            val prefs = context.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE)
-            return prefs.getLong(KEY_LAST_UPDATE_MS, 0L) > 0L
-        }
-
-        fun ensureYtDlUpdated(app: Application, force: Boolean = false): YoutubeDL.UpdateStatus? {
+        fun ensureYtDlUpdated(app: Application, force: Boolean = false): DownloadEngine.Update? {
             if (!ensureYtDlInitialized(app)) return null
             synchronized(updateLock) {
                 val prefs = app.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE)
                 val lastUpdate = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
                 val now = System.currentTimeMillis()
                 if (!force && lastUpdate > 0L && (now - lastUpdate) < UPDATE_INTERVAL_MS) {
-                    return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+                    return DownloadEngine.Update.ALREADY_CURRENT
                 }
                 return try {
                     val lock = engineLock.writeLock()
@@ -85,14 +81,10 @@ class FreeTubeApp : Application() {
                         lock.lock()
                     } else if (!lock.tryLock()) {
                         // A routine update can wait for another day; downloads should not
-                        return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+                        return DownloadEngine.Update.ALREADY_CURRENT
                     }
                     val status = try {
-                        try {
-                            YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._NIGHTLY)
-                        } catch (_: Exception) {
-                            YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE)
-                        }
+                        DownloadEngine.update(app)
                     } finally {
                         lock.unlock()
                     }

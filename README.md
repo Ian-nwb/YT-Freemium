@@ -28,7 +28,7 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 - **Auto Skip Ads:** Automatically clicks YouTube's Skip button as soon as it becomes available (for 1-of-2 or single skippable ads), while waiting naturally for unskippable ads.
 - **No "Still Watching?" Pause:** Optional toggle (on by default) that prevents YouTube's idle "Video paused. Continue watching?" prompt from interrupting playback.
 - **Playback Controls:** One-tap **Loop**, **Auto Picture-in-Picture (PiP)** + **1-Tap Mini Player**, **Speed Presets** (`0.75×`–`2×`), and **Sleep Timer** (`15m`, `30m`, `60m`, or `End of track`).
-- **On-Device MP3 & MP4 Downloads:** Powered locally by `yt-dlp` + `FFmpeg` (single videos & full playlists), saved to `Downloads/FreeTube/` with an in-app **Offline Downloads Library**.
+- **On-Device MP3 & MP4 Downloads:** Powered locally by `yt-dlp` + `FFmpeg` (single videos & full playlists), saved to `Music/YT Freemium` and `Movies/YT Freemium` with an in-app **Offline Downloads Library**.
 
 ## Build
 Requires JDK 17+, Gradle 8.8+, and Android SDK 35.

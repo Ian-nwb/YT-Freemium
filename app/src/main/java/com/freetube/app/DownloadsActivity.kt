@@ -294,44 +294,46 @@ class DownloadsActivity : AppCompatActivity() {
     private fun loadDownloads() {
         items.clear()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val projection = arrayOf(
-                MediaStore.Downloads._ID,
-                MediaStore.Downloads.DISPLAY_NAME,
-                MediaStore.Downloads.SIZE,
-                MediaStore.Downloads.MIME_TYPE
-            )
+            val columns = MediaStore.MediaColumns.RELATIVE_PATH
             contentResolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                projection,
-                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-                arrayOf("%FreeTube%"),
-                "${MediaStore.Downloads.DATE_ADDED} DESC"
+                MediaStore.Files.getContentUri("external"),
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.MIME_TYPE
+                ),
+                "$columns LIKE ? OR $columns LIKE ? OR $columns LIKE ?",
+                arrayOf(
+                    "${Environment.DIRECTORY_MUSIC}/${DownloadService.FOLDER}/%",
+                    "${Environment.DIRECTORY_MOVIES}/${DownloadService.FOLDER}/%",
+                    "${Environment.DIRECTORY_DOWNLOADS}/FreeTube/%"
+                ),
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC"
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
-                val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
-                val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.MIME_TYPE)
                 while (cursor.moveToNext()) {
-                    val name = cursor.getString(nameCol) ?: continue
-                    val mime = cursor.getString(mimeCol).orEmpty()
-                    val uri = ContentUris.withAppendedId(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        cursor.getLong(idCol)
-                    )
+                    val name = cursor.getString(1) ?: continue
+                    val mime = cursor.getString(3).orEmpty()
                     val isAudio = mime.startsWith("audio/") || name.endsWith(".mp3", true)
-                    items.add(DownloadedItem(name, uri, null, cursor.getLong(sizeCol), isAudio))
+                    if (!isAudio && !mime.startsWith("video/")) continue
+                    val collection = if (isAudio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                    else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    val uri = ContentUris.withAppendedId(collection, cursor.getLong(0))
+                    items.add(DownloadedItem(name, uri, null, cursor.getLong(2), isAudio))
                 }
             }
         } else {
             @Suppress("DEPRECATION")
-            val dir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "FreeTube"
+            val storage = Environment.getExternalStorageDirectory()
+            listOf(
+                "${Environment.DIRECTORY_MUSIC}/${DownloadService.FOLDER}",
+                "${Environment.DIRECTORY_MOVIES}/${DownloadService.FOLDER}",
+                "${Environment.DIRECTORY_DOWNLOADS}/FreeTube"
             )
-            dir.listFiles()
-                ?.filter { it.isFile }
-                ?.sortedByDescending { it.lastModified() }
-                ?.forEach { file ->
+                .flatMap { File(storage, it).listFiles()?.toList().orEmpty() }
+                .filter { it.isFile }
+                .sortedByDescending { it.lastModified() }
+                .forEach { file ->
                     val isAudio = file.extension.equals("mp3", ignoreCase = true)
                     items.add(DownloadedItem(file.name, Uri.fromFile(file), file, file.length(), isAudio))
                 }
