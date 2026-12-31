@@ -101,6 +101,7 @@ object DownloadEngine {
             }
         }
         if (!File(fresh, "__main__.py").exists()) throw IOException("The engine is incomplete")
+        EngineRunner.dismiss()
         target.deleteRecursively()
         if (!fresh.renameTo(target)) throw IOException("Could not replace the engine")
         prefs(context).edit().putString("dlpVersion", version).apply()

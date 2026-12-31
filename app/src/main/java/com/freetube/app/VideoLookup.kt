@@ -2,7 +2,6 @@ package com.freetube.app
 
 import android.app.Application
 import android.util.Log
-import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -88,13 +87,15 @@ object VideoLookup {
         }
         return try {
             val started = System.currentTimeMillis()
-            val json = FreeTubeApp.whileEngineInUse { YoutubeDL.getInstance().execute(request, null, null).out }
+            val json = FreeTubeApp.whileEngineInUse { EngineRunner.run(app, request, "lookup") }
             if (!json.trimStart().startsWith("{")) return false
             file.parentFile?.mkdirs()
             file.parentFile?.listFiles()?.filterNot { it.isFresh() }?.forEach { it.delete() }
             val part = File(file.path + ".part")
             part.writeText(json)
             Log.i("VideoLookup", "Answer after ${System.currentTimeMillis() - started} ms")
+            // The download itself needs a process too
+            EngineRunner.standBy(app)
             part.renameTo(file)
         } catch (e: Exception) {
             Log.w("VideoLookup", "Lookup failed", e)

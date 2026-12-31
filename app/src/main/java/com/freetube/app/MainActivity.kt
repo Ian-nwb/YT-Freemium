@@ -1,5 +1,6 @@
 package com.freetube.app
 
+import android.app.ActivityManager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
@@ -912,6 +913,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val prepareDownloads = Runnable { FreeTubeApp.prepareForDownloads(application) }
+
     private fun playVideo(url: String, title: String = "") {
         webView.pageCovered = false
         val shorts = YouTubeUrls.isShorts(url)
@@ -937,6 +940,11 @@ class MainActivity : AppCompatActivity() {
             webView.loadUrl(url)
         } else {
             openInLoadedPage(url, id)
+        }
+        // Loads the download engine once the video is under way, so the options sheet finds it ready
+        uiHandler.removeCallbacks(prepareDownloads)
+        if (!shorts && !getSystemService(ActivityManager::class.java).isLowRamDevice) {
+            uiHandler.postDelayed(prepareDownloads, 6_000)
         }
     }
 
@@ -2029,7 +2037,8 @@ class MainActivity : AppCompatActivity() {
         val isVideo = isVideoUrl(url)
         val isPlaylist = isPlaylistUrl(url)
         // Most of a download's start can already happen while the sheet is open
-        if (isVideo) VideoLookup.prefetch(application, url) else FreeTubeApp.prepareForDownloads(application)
+        if (isVideo) VideoLookup.prefetch(application, url)
+        FreeTubeApp.prepareForDownloads(application)
         if (isVideo || isPlaylist) {
             downloadSection.visibility = View.VISIBLE
             tvTitle.text = sheetTitle

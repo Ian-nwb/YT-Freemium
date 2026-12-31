@@ -19,7 +19,6 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -224,7 +223,7 @@ class DownloadService : Service() {
         DownloadTasks.remove(id)
         serviceScope.launch {
             Mp3Encoder.stop(id)
-            YoutubeDL.getInstance().destroyProcessById(id)
+            EngineRunner.stop(id)
         }
     }
 
@@ -323,11 +322,11 @@ class DownloadService : Service() {
         report(job, 0, if (route != Route.FULL) "Finding the video" else "Trying another way")
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
-            YoutubeDL.getInstance().execute(buildRequest(job, tempDir, route, lookup), job.id) { _, eta, line ->
+            EngineRunner.run(application, buildRequest(job, tempDir, route, lookup), job.id) { line ->
                 if (line.startsWith("[download] Destination")) {
                     foundAt.putIfAbsent(job.id, SystemClock.elapsedRealtime())
                 }
-                progress.read(line, eta)?.let { report(job, it.percent, it.detail) }
+                progress.read(line)?.let { report(job, it.percent, it.detail) }
             }
         }
     }
@@ -430,6 +429,14 @@ class DownloadService : Service() {
 
         if (!FreeTubeApp.ensureYtDlInitialized(application)) {
             fail(job, FreeTubeApp.ytDlInitError ?: "The download engine failed to start")
+            return
+        }
+
+        try {
+            FreeTubeApp.ensureFfmpeg(application)
+        } catch (e: Exception) {
+            Log.e("DownloadService", "FFmpeg failed to start", e)
+            fail(job, "The converter failed to start: ${e.message}")
             return
         }
 

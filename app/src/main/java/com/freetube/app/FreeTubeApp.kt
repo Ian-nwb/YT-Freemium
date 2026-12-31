@@ -5,11 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLException
-import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,7 +25,6 @@ class FreeTubeApp : Application() {
 
         private const val PREFS_YTDL = "freetube_ytdl"
         private const val KEY_LAST_UPDATE_MS = "last_ytdl_update_ms"
-        private const val KEY_WARMED = "warmed_version"
         private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
         @Volatile
@@ -40,6 +38,7 @@ class FreeTubeApp : Application() {
         private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val initLock = Any()
         private val updateLock = Any()
+        private val ffmpegLock = Any()
 
         // Downloads share the engine; replacing its files must wait until none is running
         private val engineLock = ReentrantReadWriteLock()
@@ -58,7 +57,6 @@ class FreeTubeApp : Application() {
                 return try {
                     DownloadEngine.prepare(app)
                     YoutubeDL.getInstance().init(app)
-                    FFmpeg.getInstance().init(app)
                     isYtDlInitialized = true
                     ytDlInitError = null
                     true
@@ -70,31 +68,20 @@ class FreeTubeApp : Application() {
             }
         }
 
-        /**
-         * Python compiles the engine the first time it runs. Doing that ahead of time keeps it out of
-         * someone's first download. The address is cut short on purpose: it loads the YouTube part of
-         * the engine, which then stops without contacting YouTube.
-         */
-        private fun warmUp(app: Application) {
-            val prefs = app.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE)
-            val version = DownloadEngine.installedVersion(app) ?: "built-in"
-            if (prefs.getString(KEY_WARMED, null) == version) return
-            try {
-                whileEngineInUse {
-                    YoutubeDL.getInstance().execute(YoutubeDLRequest("https://www.youtube.com/watch?v=x"), null, null)
-                }
-            } catch (_: YoutubeDLException) {
-                // Always ends in an error, for the short address
-            }
-            prefs.edit().putString(KEY_WARMED, version).apply()
-        }
-
         /** Gets the engine ready in the background, for when a download looks likely. */
         fun prepareForDownloads(app: Application) {
             backgroundScope.launch {
-                if (ensureYtDlInitialized(app)) warmUp(app)
+                try {
+                    if (ensureYtDlInitialized(app)) EngineRunner.standBy(app)
+                    ensureFfmpeg(app)
+                } catch (e: Exception) {
+                    Log.w("FreeTubeApp", "Could not prepare the engine", e) // The download itself reports it
+                }
             }
         }
+
+        /** Only needed for converting and joining. Unpacking it takes long, so a lookup doesn't wait for it. */
+        fun ensureFfmpeg(app: Application) = synchronized(ffmpegLock) { FFmpeg.getInstance().init(app) }
 
         fun ensureYtDlUpdated(app: Application, force: Boolean = false): DownloadEngine.Update? {
             if (!ensureYtDlInitialized(app)) return null
@@ -138,12 +125,22 @@ class FreeTubeApp : Application() {
         createNotificationChannels()
         DownloadTasks.restore(this)
         backgroundScope.launch {
-            // Unpacking and updating the download engine is heavy; let the home page load first.
-            // A download started earlier than this prepares the engine itself.
+            // Unpacking after an install is heavy, so the home page gets a head start and more of the
+            // processor. A download started earlier than this prepares the engine itself.
+            delay(5_000)
+            Thread {
+                // Not lower than this: Android then allows it so little that a waiting download would stall
+                Process.setThreadPriority(5)
+                try {
+                    if (ensureYtDlInitialized(this@FreeTubeApp)) ensureFfmpeg(this@FreeTubeApp)
+                } catch (e: Exception) {
+                    Log.w("FreeTubeApp", "Could not unpack the tools", e)
+                }
+            }.start()
             delay(20_000)
-            if (ensureYtDlInitialized(this@FreeTubeApp)) {
-                ensureYtDlUpdated(this@FreeTubeApp, force = false)
-                warmUp(this@FreeTubeApp)
+            if (ensureYtDlUpdated(this@FreeTubeApp, force = false) == DownloadEngine.Update.DONE) {
+                // Loading it once lets Python compile the new files now instead of during a download
+                EngineRunner.standBy(this@FreeTubeApp)
             }
         }
     }

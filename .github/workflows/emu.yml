@@ -20,7 +20,7 @@ jobs:
           sed -i 's/include("arm64-v8a", "armeabi-v7a")/include("arm64-v8a", "armeabi-v7a", "x86_64")/' app/build.gradle.kts
           sudo apt-get install -y -qq ffmpeg >/dev/null
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />#' app/src/main/AndroidManifest.xml
-          bash scripts/fetch-engine.sh; ls -la app/src/main/res/raw; printf 2026.01.01 > app/src/main/assets/engine_version.txt
+          bash scripts/fetch-engine.sh; ls -la app/src/main/res/raw; ls -la app/src/main/res/raw app/src/main/assets
           gradle assembleDebug --no-daemon 2>&1 | tee build.log | tail -60; test ${PIPESTATUS[0]} -eq 0
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

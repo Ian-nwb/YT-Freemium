@@ -1,0 +1,132 @@
+package com.freetube.app
+
+import android.app.Application
+import android.os.SystemClock
+import android.util.Log
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Runs yt-dlp. Starting Python and loading yt-dlp takes seconds on a phone, so one process is started
+ * ahead of time and waits, fully loaded, until it is told what to do. Each does one job and ends.
+ */
+object EngineRunner {
+
+    private class Spare(val process: Process, val version: String?, val startedAt: Long)
+
+    private const val KEEP_SPARE_MINUTES = 10L
+
+    // Ends by itself when the app does, because its input closes
+    private val BOOT = """
+        import sys, json
+        sys.path.insert(0, sys.argv[1])
+        import yt_dlp
+        import yt_dlp.extractor.youtube
+        import yt_dlp.extractor.generic
+        import yt_dlp.downloader.dash
+        import yt_dlp.downloader.http
+        line = sys.stdin.readline()
+        if line:
+            yt_dlp.main(json.loads(line))
+    """.trimIndent()
+
+    private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "engine-spare").apply { isDaemon = true } }
+    private val running = ConcurrentHashMap<String, Process>()
+    private var spare: Spare? = null
+
+    /** Has a process ready for the next job. Costs memory, so it goes away again when unused. */
+    @Synchronized
+    fun standBy(app: Application) {
+        val current = spare
+        if (current != null && current.process.isAlive && current.version == DownloadEngine.installedVersion(app)) return
+        dismiss()
+        val fresh = start(app)
+        spare = fresh
+        timer.schedule({ dismissIf(fresh) }, KEEP_SPARE_MINUTES, TimeUnit.MINUTES)
+    }
+
+    @Synchronized
+    private fun dismissIf(old: Spare) {
+        if (spare === old) dismiss()
+    }
+
+    /** Also needed before the engine's files are replaced. */
+    @Synchronized
+    fun dismiss() {
+        spare?.process?.destroy()
+        spare = null
+    }
+
+    @Synchronized
+    private fun take(app: Application): Spare {
+        val ready = spare?.takeIf { it.process.isAlive && it.version == DownloadEngine.installedVersion(app) }
+        if (ready == null) dismiss()
+        spare = null
+        return ready ?: start(app)
+    }
+
+    private fun start(app: Application): Spare {
+        val base = File(app.noBackupFilesDir, "youtubedl-android")
+        val python = File(base, "packages/python/usr")
+        val bin = app.applicationInfo.nativeLibraryDir
+        val process = ProcessBuilder("$bin/libpython.so", "-c", BOOT, File(base, "yt-dlp/yt-dlp").absolutePath).apply {
+            environment().apply {
+                put("LD_LIBRARY_PATH", "$python/lib:$base/packages/ffmpeg/usr/lib")
+                put("SSL_CERT_FILE", "$python/etc/tls/cert.pem")
+                put("PATH", System.getenv("PATH").orEmpty() + ":" + bin)
+                put("PYTHONHOME", python.absolutePath)
+                put("HOME", python.absolutePath)
+                put("TMPDIR", app.cacheDir.absolutePath)
+            }
+        }.start()
+        return Spare(process, DownloadEngine.installedVersion(app), SystemClock.elapsedRealtime())
+    }
+
+    /** Runs to the end and returns everything it printed. */
+    @Throws(YoutubeDLException::class, InterruptedException::class)
+    fun run(app: Application, request: YoutubeDLRequest, id: String, onLine: (String) -> Unit = {}): String {
+        val bin = app.applicationInfo.nativeLibraryDir
+        request.addOption("--js-runtimes", "quickjs:$bin/libqjs.so")
+        request.addOption("--ffmpeg-location", "$bin/libffmpeg.so")
+
+        val worker = take(app)
+        val process = worker.process
+        running[id] = process
+        try {
+            val told = SystemClock.elapsedRealtime()
+            try {
+                process.outputStream.bufferedWriter().use { it.write(JSONArray(request.buildCommand()).toString() + "\n") }
+            } catch (e: IOException) {
+                Log.w("EngineRunner", "Process ended early", e) // Its own error text follows below
+            }
+            val errors = StringBuffer()
+            val errorReader = Thread { process.errorStream.bufferedReader().forEachLine { errors.append(it).append('\n') } }
+            errorReader.start()
+            val output = StringBuilder()
+            process.inputStream.bufferedReader().forEachLine {
+                output.append(it).append('\n')
+                onLine(it)
+            }
+            val code = process.waitFor()
+            errorReader.join()
+            Log.i(
+                "EngineRunner",
+                "Prepared for ${told - worker.startedAt} ms, ran for ${SystemClock.elapsedRealtime() - told} ms, code $code"
+            )
+            if (code != 0) throw YoutubeDLException(errors.toString())
+            return output.toString()
+        } finally {
+            running.remove(id)
+        }
+    }
+
+    fun stop(id: String) {
+        running[id]?.destroy()
+    }
+}
