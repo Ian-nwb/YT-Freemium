@@ -71,7 +71,7 @@ class FreeTubeApp : Application() {
         fun prepareForDownloads(app: Application) {
             backgroundScope.launch {
                 try {
-                    if (ensureYtDlInitialized(app)) EngineRunner.standBy(app)
+                    ensureYtDlInitialized(app)
                     ensureFfmpeg(app)
                 } catch (e: Exception) {
                     Log.w("FreeTubeApp", "Could not prepare the engine", e) // The download itself reports it
@@ -120,6 +120,8 @@ class FreeTubeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Android keeps 5 connections to a server open for reuse, fewer than a download uses
+        System.setProperty("http.maxConnections", "16")
         AppTheme.apply(this)
         createNotificationChannels()
         DownloadTasks.restore(this)
@@ -159,7 +161,7 @@ class FreeTubeApp : Application() {
                 "Downloads",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "MP3 and MP4 download progress"
+                description = "Download progress"
                 setShowBadge(false)
             }
 

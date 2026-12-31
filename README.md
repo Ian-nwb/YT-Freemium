@@ -2,7 +2,7 @@
 
 > Unofficial. Not made by, affiliated with, or endorsed by YouTube or Google. Formerly called FreeTube.
 
-Minimalist native Android Kotlin YouTube client with background & screen-off playback, data-saver modes, and on-device MP3/MP4 downloads. Zero third-party ads, zero trackers—only YouTube's native web experience.
+Minimalist native Android Kotlin YouTube client with background & screen-off playback, data-saver modes, and on-device M4A/MP3/MP4 downloads. Zero third-party ads, zero trackers—only YouTube's native web experience.
 
 ## Features
 - **Native App Shell:** Native top bar, bottom navigation (Home, Shorts, Subscriptions, You), pull-to-refresh, offline screen, and a search screen with suggestions and history. The website's own header and tab bar are hidden.
@@ -28,7 +28,7 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 - **Auto Skip Ads:** Automatically clicks YouTube's Skip button as soon as it becomes available (for 1-of-2 or single skippable ads), while waiting naturally for unskippable ads.
 - **No "Still Watching?" Pause:** Optional toggle (on by default) that prevents YouTube's idle "Video paused. Continue watching?" prompt from interrupting playback.
 - **Playback Controls:** One-tap **Loop**, **Auto Picture-in-Picture (PiP)** + **1-Tap Mini Player**, **Speed Presets** (`0.75×`–`2×`), and **Sleep Timer** (`15m`, `30m`, `60m`, or `End of track`).
-- **On-Device MP3 & MP4 Downloads:** Powered locally by `yt-dlp` + `FFmpeg` (single videos & full playlists), saved to `Music/YT Freemium` and `Movies/YT Freemium` with an in-app **Offline Downloads Library**.
+- **On-Device M4A, MP3 & MP4 Downloads:** Powered locally by `yt-dlp` + `FFmpeg` (single videos & full playlists), saved to `Music/YT Freemium` and `Movies/YT Freemium` with an in-app **Offline Downloads Library**.
 
 ## Build
 Requires JDK 17+, Gradle 8.8+, and Android SDK 35.

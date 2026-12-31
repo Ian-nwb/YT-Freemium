@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
@@ -23,16 +24,16 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -52,6 +53,7 @@ class DownloadService : Service() {
         const val EXTRA_IS_PLAYLIST = "extra_is_playlist"
 
         const val FORMAT_MP3 = "mp3"
+        const val FORMAT_M4A = "m4a"
         const val FORMAT_MP4 = "mp4"
 
         /** Inside Music and Movies. Files from before 2.4.1 are in Download/FreeTube. */
@@ -64,6 +66,9 @@ class DownloadService : Service() {
         private const val NOTIFY_EVERY_MS = 700L
         private const val MAX_AT_ONCE = 3
         private val AUDIO_SOURCES = setOf("m4a", "webm", "opus", "ogg", "mp4", "mp3")
+        private const val FRESH_ADDRESSES = 3
+        private const val MIX_SIZE = 50
+        private const val REFUSALS_IN_A_ROW = 3
 
         /**
          * visionos: how YouTube answers quickest. "dashy" splits a file into 10 MB parts, which can
@@ -73,9 +78,6 @@ class DownloadService : Service() {
 
         /** The slow way of [Route.FULL], also with files split into parts. */
         const val FULL_ARGS = "youtube:formats=dashy;skip=translated_subs"
-
-        /** Also leaves out the video's web page, which takes longer to load than the answer itself. */
-        const val QUICK_ARGS = "$FAST_ARGS;player_skip=webpage,initial_data"
 
         /**
          * On its own, yt-dlp asks YouTube four times with long waits before it gives up. With another
@@ -124,6 +126,7 @@ class DownloadService : Service() {
 
     /** When YouTube's answer was there and the file itself started coming in. */
     private val foundAt = ConcurrentHashMap<String, Long>()
+    private val fetchedAt = ConcurrentHashMap<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -220,7 +223,7 @@ class DownloadService : Service() {
                 try {
                     slots.withPermit { if (task.id !in cancelled) runDownload(task) }
                 } finally {
-                    Mp3Encoder.forget(task.id)
+                    Ffmpeg.forget(task.id)
                     if (cancelled.remove(task.id)) DownloadTasks.remove(task.id)
                     finishOneJob()
                 }
@@ -239,7 +242,7 @@ class DownloadService : Service() {
         // Gone from the page right away; the process may need a moment to stop
         DownloadTasks.remove(id)
         serviceScope.launch {
-            Mp3Encoder.stop(id)
+            Ffmpeg.stop(id)
             EngineRunner.stop(id)
         }
     }
@@ -263,32 +266,21 @@ class DownloadService : Service() {
         stopSelf()
     }
 
-    /**
-     * Ways to ask YouTube for a video, quickest first. FULL has to solve a puzzle, which takes 10
-     * seconds or more on a phone, but covers videos the others can't get.
-     */
-    private enum class Route { QUICK, FAST, FULL }
+    /** yt-dlp's ways to ask YouTube. FULL has to solve a puzzle, but covers videos FAST can't get. */
+    private enum class Route { FAST, FULL }
+
+    /** One video of a download. Playlists have many, each with its own folder. */
+    private class Item(val url: String, val id: String?, val folder: File, val namePrefix: String = "")
 
     /** With [lookup], YouTube has been asked already and only the files themselves are left to fetch. */
-    private fun buildRequest(job: DownloadTask, tempDir: File, route: Route, lookup: File?): YoutubeDLRequest {
-        val request = if (lookup == null) YoutubeDLRequest(job.url) else YoutubeDLRequest(emptyList())
+    private fun buildRequest(job: DownloadTask, item: Item, route: Route, lookup: File?): YoutubeDLRequest {
+        val request = if (lookup == null) YoutubeDLRequest(item.url) else YoutubeDLRequest(emptyList())
         return request.apply {
             if (lookup != null) addOption("--load-info-json", lookup.absolutePath)
-            if (job.isPlaylist) {
-                addOption("--yes-playlist")
-                addOption("--ignore-errors")
-                // Lets the next attempt pick up only the videos this one missed
-                addOption("--download-archive", File(tempDir, "done.txt").absolutePath)
-            } else {
-                addOption("--no-playlist")
-            }
-            when (route) {
-                Route.QUICK -> addOption("--extractor-args", QUICK_ARGS)
-                Route.FAST -> addOption("--extractor-args", FAST_ARGS)
-                Route.FULL -> Unit
-            }
+            addOption("--no-playlist")
+            if (route == Route.FAST) addOption("--extractor-args", FAST_ARGS)
             // Fewer at once while a video plays, so the download doesn't take its bandwidth
-            addOption("--concurrent-fragments", if (PlaybackService.isPlayingNow) "2" else "8")
+            addOption("--concurrent-fragments", if (PlaybackService.isPlayingNow) "4" else "8")
             // Without this, a missing part would leave a hole in the file
             addOption("--abort-on-unavailable-fragments")
             addOption("--retries", "5")
@@ -299,28 +291,23 @@ class DownloadService : Service() {
             addOption("--no-warnings")
             // Keeps Filipino, Japanese, emoji etc. in names, only dropping characters storage rejects
             addOption("--windows-filenames")
-            val name = if (job.isPlaylist) "%(playlist_index)s - %(title).150B" else "%(title).160B"
-            addOption("-o", "${tempDir.absolutePath}/$name [%(id)s].%(ext)s")
+            addOption("-o", "${item.folder.absolutePath}/%(title).160B [%(id)s].%(ext)s")
 
-            if (job.format == FORMAT_MP3) {
+            if (job.isAudio) {
                 addOption("-f", "bestaudio[ext=m4a]/bestaudio" + if (route == Route.FULL) "/best" else "")
-                // Mp3Encoder converts it, which makes yt-dlp's own repairs a waste of time
+                // The app finishes the file itself, which makes yt-dlp's own repairs a waste of time
                 addOption("--fixup", "never")
                 addCommands(
                     listOf(
                         "--print-to-file",
                         "after_move:%(.{title,artist,uploader})j",
-                        "${tempDir.absolutePath}/%(id)s.meta"
+                        "${item.folder.absolutePath}/%(id)s.meta"
                     )
                 )
             } else {
                 // H.264 plays on every phone. YouTube's VP9 and AV1 versions, the only ones above
                 // 1080p, stay as a fallback because older phones can't decode them.
-                val limit = when (job.quality) {
-                    "480" -> "[height<=480]"
-                    "720" -> "[height<=720]"
-                    else -> ""
-                }
+                val limit = job.maxHeight?.let { "[height<=$it]" }.orEmpty()
                 val formatSpec = "bestvideo$limit[vcodec^=avc1]+bestaudio[ext=m4a]/" +
                     "bestvideo$limit[ext=mp4]+bestaudio[ext=m4a]/" +
                     "bestvideo$limit+bestaudio" +
@@ -332,12 +319,12 @@ class DownloadService : Service() {
         }
     }
 
-    private fun executeDownload(job: DownloadTask, tempDir: File, route: Route, lookup: File?) {
-        val progress = DownloadProgress(hasSeparateAudio = job.format == FORMAT_MP4)
-        report(job, 0, if (route != Route.FULL) "Finding the video" else "Trying another way")
+    private fun executeDownload(job: DownloadTask, item: Item, route: Route, lookup: File?) {
+        val progress = DownloadProgress(hasSeparateAudio = !job.isAudio)
+        report(job, 0, if (route == Route.FULL) "Trying another way" else "Finding the video")
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
-            EngineRunner.run(application, buildRequest(job, tempDir, route, lookup), job.id) { line ->
+            EngineRunner.run(application, buildRequest(job, item, route, lookup), job.id) { line ->
                 if (line.startsWith("[download] Destination")) {
                     foundAt.putIfAbsent(job.id, SystemClock.elapsedRealtime())
                 }
@@ -346,35 +333,167 @@ class DownloadService : Service() {
         }
     }
 
-    private fun report(job: DownloadTask, percent: Int, detail: String) =
-        DownloadTasks.change(job.id) {
-            it.copy(state = DownloadTask.State.RUNNING, percent = percent, detail = detail)
-        }
+    /** Which video of a playlist is being worked on: its number and how many there are. */
+    private val position = ConcurrentHashMap<String, Pair<Int, Int>>()
 
-    private fun downloadWithRetry(job: DownloadTask, tempDir: File) {
-        val answer = if (job.isPlaylist) VideoLookup.Answer.NotAsked else {
-            report(job, 0, "Finding the video")
-            VideoLookup.answer(application, job.url) { job.id in cancelled }
+    private fun report(job: DownloadTask, percent: Int, detail: String) {
+        val (number, count) = position[job.id] ?: (1 to 1)
+        DownloadTasks.change(job.id) {
+            it.copy(
+                state = DownloadTask.State.RUNNING,
+                percent = if (count > 1) ((number - 1) * 100 + percent.coerceAtLeast(0)) / count else percent,
+                detail = if (count > 1) "$number of $count • $detail" else detail
+            )
         }
+    }
+
+    private fun prepareEngine(job: DownloadTask) {
+        if (!FreeTubeApp.ensureYtDlInitialized(application)) {
+            throw IllegalStateException(FreeTubeApp.ytDlInitError ?: "The download engine failed to start")
+        }
+        // Only for builds without an engine of their own, which start with a very old one
+        if (DownloadEngine.installedVersion(application) == null) {
+            report(job, -1, "Updating the download engine (first time only)")
+            FreeTubeApp.ensureYtDlUpdated(application, force = false)
+        }
+    }
+
+    /** Leaves the finished or still to be converted file in the item's folder. */
+    private fun download(job: DownloadTask, item: Item) {
+        report(job, 0, "Finding the video")
+        var lookup: File? = null
+        var lookupFailed = false
+        if (item.id != null) {
+            val problem = when (val answer = VideoLookup.answer(item.id) { job.id in cancelled }) {
+                is VideoLookup.Answer.Ready -> answer.problem.also { lookup = answer.file }
+                is VideoLookup.Answer.Failed -> answer.problem.also { lookupFailed = true }
+                is VideoLookup.Answer.Direct -> downloadDirectly(job, item, item.id, answer.found) ?: return
+                VideoLookup.Answer.NotAsked -> downloadDirectly(job, item, item.id, null) ?: return
+            }
+            if (lookupFailed && DownloadErrors.isNetworkLimit(problem)) throw IOException(problem)
+            slowBecause[job.id] = DownloadErrors.explain(problem)
+        }
+        downloadWithEngine(job, item, lookup, lookupFailed)
+    }
+
+    /** Null when it worked, otherwise what went wrong. */
+    private fun downloadDirectly(job: DownloadTask, item: Item, id: String, known: DirectDownload.Found?): String? {
+        val stopped = { job.id in cancelled }
+        var found = known
+        var problem = ""
+        // YouTube now and then refuses the file it has just pointed to. New addresses usually help, and
+        // the parts that did arrive are kept.
+        repeat(FRESH_ADDRESSES) {
+            try {
+                val now = found ?: DirectDownload.find(application, id)
+                found = now
+                val files = mutableListOf(now.audio to File(item.folder, "audio.part"))
+                if (!job.isAudio) {
+                    val video = now.video(job.maxHeight) ?: return "This quality isn't available directly"
+                    files += video to File(item.folder, "video.part")
+                }
+                waitForYouTube(job, now.availableAt)
+                foundAt.putIfAbsent(job.id, SystemClock.elapsedRealtime())
+                DirectDownload.fetch(files, stopped) { done, total, perSecond ->
+                    val left = if (perSecond > 0) (total - done) / perSecond else 0
+                    val speed = String.format(Locale.US, "%.1f MB/s", perSecond / 1_000_000.0)
+                    report(job, (done * 98 / total).toInt(), "Downloading • $speed" + if (left > 0) " • ${formatTime(left)} left" else "")
+                }
+                fetchedAt[job.id] = SystemClock.elapsedRealtime()
+                finish(job, item, now)
+                return null
+            } catch (e: Exception) {
+                if (stopped()) throw e
+                Log.w("DownloadService", "Direct way failed", e)
+                problem = e.message.orEmpty()
+                VideoLookup.forget(id)
+                if (e !is DirectDownload.RefusedException) return problem
+                found = null
+            }
+        }
+        return problem
+    }
+
+    private fun formatTime(seconds: Long) = if (seconds < 60) "${seconds}s" else "${(seconds + 59) / 60}m"
+
+    private fun waitForYouTube(job: DownloadTask, until: Long) {
+        while (true) {
+            val left = until - SystemClock.elapsedRealtime()
+            if (left <= 0) return
+            if (job.id in cancelled) throw InterruptedException()
+            report(job, 0, "YouTube asks to wait ${(left + 999) / 1000}s")
+            Thread.sleep(left.coerceAtMost(250))
+        }
+    }
+
+    private fun finish(job: DownloadTask, item: Item, found: DirectDownload.Found) {
+        report(job, 99, "Finishing")
+        FreeTubeApp.ensureFfmpeg(application)
+        val audio = File(item.folder, "audio.part")
+        val video = File(item.folder, "video.part")
+        val name = "${DirectDownload.fileName(found.title)} [${found.id}]"
+        when (job.format) {
+            FORMAT_MP3 -> Mp3Encoder.encode(
+                this, job.id, audio, File(item.folder, "$name.mp3"), found.seconds, found.title, found.author
+            )
+            FORMAT_M4A -> packM4a(job, audio, File(item.folder, "$name.m4a"), found.title, found.author)
+            else -> {
+                val joined = File(item.folder, "joined.part")
+                Ffmpeg.run(
+                    this, job.id,
+                    listOf(
+                        "-i", video.absolutePath, "-i", audio.absolutePath, "-map", "0:v", "-map", "1:a",
+                        "-c", "copy", "-metadata", "title=${found.title}", "-f", "mp4", joined.absolutePath
+                    )
+                )
+                if (!joined.renameTo(File(item.folder, "$name.mp4"))) throw IOException("Could not finish the video")
+            }
+        }
+        item.folder.listFiles { f -> f.name.startsWith("audio.part") || f.name.startsWith("video.part") }?.forEach { it.delete() }
+    }
+
+    /** YouTube's own sound, only repacked: its streaming layout isn't understood by every player. */
+    private fun packM4a(job: DownloadTask, source: File, target: File, title: String?, artist: String?) {
+        fun pack(vararg codec: String) {
+            val packed = File(target.path + ".part")
+            Ffmpeg.run(
+                this, job.id,
+                buildList {
+                    addAll(listOf("-i", source.absolutePath, "-map", "0:a", "-map_metadata", "-1"))
+                    addAll(codec)
+                    title?.let { addAll(listOf("-metadata", "title=$it")) }
+                    artist?.let { addAll(listOf("-metadata", "artist=$it")) }
+                    addAll(listOf("-movflags", "+faststart", "-f", "ipod", packed.absolutePath))
+                }
+            )
+            if (!packed.renameTo(target)) throw IOException("Could not finish the M4A")
+        }
+        try {
+            pack("-c", "copy")
+        } catch (e: IOException) {
+            // Some videos only come with Opus sound, which doesn't fit in an M4A
+            Log.w("DownloadService", "Needs converting", e)
+            pack("-c:a", "aac", "-b:a", "160k")
+        }
+    }
+
+    private fun downloadWithEngine(job: DownloadTask, item: Item, lookup: File?, lookupFailed: Boolean) {
+        report(job, 0, "Finding the video")
+        prepareEngine(job)
         // yt-dlp joins video and sound itself, so it needs the converter from the start
-        if (job.format == FORMAT_MP4) FreeTubeApp.ensureFfmpeg(application)
-        if (answer is VideoLookup.Answer.Ready) {
-            if (attempt(job, tempDir, Route.QUICK, answer.file) == null) return
-            VideoLookup.forget(application, job.url)
+        if (!job.isAudio) FreeTubeApp.ensureFfmpeg(application)
+        if (lookup != null) {
+            if (attempt(job, item, Route.FAST, lookup) == null) return
+            item.id?.let { VideoLookup.forget(it) }
         }
-        // YouTube now and then refuses the file it has just pointed to. Asking again takes a second and
-        // usually helps. When the lookup got no answer at all, that has been tried already.
-        if (answer !is VideoLookup.Answer.Failed) {
-            if (attempt(job, tempDir, Route.QUICK) == null) return
-            val refused = attempt(job, tempDir, Route.FAST) ?: return
-            slowBecause[job.id] = DownloadErrors.explain(refused.message)
-        }
-        val error = attempt(job, tempDir, Route.FULL) ?: return
+        // When the lookup got no answer at all, that has been tried already
+        if (!lookupFailed && attempt(job, item, Route.FAST) == null) return
+        val error = attempt(job, item, Route.FULL) ?: return
         // The update waits for the other downloads, so skip it when one was just done or can't help
         if (!DownloadErrors.isNetworkLimit(error.message) && !FreeTubeApp.updatedRecently(application)) {
             report(job, -1, "Updating the download engine")
             if (FreeTubeApp.ensureYtDlUpdated(application, force = true) == DownloadEngine.Update.DONE) {
-                attempt(job, tempDir, Route.FULL)?.let { throw it }
+                attempt(job, item, Route.FULL)?.let { throw it }
                 return
             }
         }
@@ -382,33 +501,46 @@ class DownloadService : Service() {
     }
 
     /** Null when it worked. Throws right away when no other attempt could work either. */
-    private fun attempt(job: DownloadTask, tempDir: File, route: Route, lookup: File? = null): Exception? = try {
-        executeDownload(job, tempDir, route, lookup)
+    private fun attempt(job: DownloadTask, item: Item, route: Route, lookup: File? = null): Exception? = try {
+        executeDownload(job, item, route, lookup)
+        fetchedAt[job.id] = SystemClock.elapsedRealtime()
+        convertEngineFile(job, item)
         null
     } catch (e: Exception) {
         when {
             job.id in cancelled -> throw e
-            // One private or deleted video fails the whole playlist run, but the rest did download
-            job.isPlaylist && finishedFiles(job, tempDir).isNotEmpty() -> if (route == Route.FULL) null else e
             DownloadErrors.isPermanent(e.message) -> throw e
             else -> {
                 Log.w("DownloadService", "$route attempt failed", e)
-                tempDir.listFiles()?.forEach { it.deleteRecursively() }
+                item.folder.listFiles()?.forEach { it.deleteRecursively() }
                 e
             }
         }
     }
 
-    private fun finishedFiles(job: DownloadTask, dir: File): List<File> {
-        val types = if (job.format == FORMAT_MP3) AUDIO_SOURCES else setOf("mp4")
-        return dir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in types && it.length() > 0 }
-            // After an interruption, a song can be there both converted and not
-            ?.sortedByDescending { it.extension.equals("mp3", ignoreCase = true) }
-            ?.distinctBy { it.nameWithoutExtension }
-            ?.sortedBy { it.name }
-            .orEmpty()
+    private fun convertEngineFile(job: DownloadTask, item: Item) {
+        if (!job.isAudio) return
+        val source = item.folder.listFiles()?.firstOrNull { it.extension.lowercase() in AUDIO_SOURCES && it.length() > 0 }
+            ?: throw IOException("No output file produced")
+        report(job, 99, "Converting")
+        FreeTubeApp.ensureFfmpeg(application)
+        val info = try {
+            JSONObject(item.folder.listFiles()!!.first { it.extension == "meta" }.readLines().last())
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        fun text(key: String) = if (info.isNull(key)) null else info.optString(key).takeIf { it.isNotBlank() }
+        val artist = text("artist") ?: text("uploader")
+        val raw = File(item.folder, "audio.part")
+        if (!source.renameTo(raw)) throw IOException("Could not prepare the sound")
+        val target = File(item.folder, "${source.nameWithoutExtension}.${job.format}")
+        if (job.format == FORMAT_MP3) Mp3Encoder.encode(this, job.id, raw, target, lengthOf(raw), text("title"), artist)
+        else packM4a(job, raw, target, text("title"), artist)
+        raw.delete()
     }
+
+    private fun finishedFile(job: DownloadTask, item: Item): File? =
+        item.folder.listFiles()?.firstOrNull { it.isFile && it.extension.equals(job.format, ignoreCase = true) && it.length() > 0 }
 
     private fun lengthOf(file: File): Double {
         val reader = MediaMetadataRetriever()
@@ -422,91 +554,36 @@ class DownloadService : Service() {
         }
     }
 
-    private fun convertToMp3(job: DownloadTask, source: File): File {
-        if (source.extension.equals("mp3", ignoreCase = true)) return source
-        val id = ID_SUFFIX.find(source.nameWithoutExtension)?.groupValues?.get(1)
-        val info = try {
-            JSONObject(File(source.parentFile, "$id.meta").readLines().last())
-        } catch (_: Exception) {
-            JSONObject()
-        }
-        fun text(key: String) = if (info.isNull(key)) null else info.optString(key).takeIf { it.isNotBlank() }
-
-        val target = File(source.parentFile, "${source.nameWithoutExtension}.mp3")
-        Mp3Encoder.encode(
-            this, job.id, source, target,
-            seconds = lengthOf(source),
-            title = text("title"),
-            artist = text("artist") ?: text("uploader")
-        )
-        source.delete()
-        return target
+    /** Returns the name it was saved under. */
+    private fun process(job: DownloadTask, item: Item): String {
+        item.folder.mkdirs()
+        // Can be there already when the app was closed just before saving
+        if (finishedFile(job, item) == null) download(job, item)
+        val file = finishedFile(job, item) ?: throw IOException("No output file produced")
+        report(job, 99, "Saving")
+        // The id is only in the temporary name
+        val name = file.nameWithoutExtension.replace(ID_SUFFIX, "").ifBlank { item.id ?: "video" }
+        val saved = save(file, "${item.namePrefix}$name.${job.format}", job.format)
+        val id = item.id ?: ID_SUFFIX.find(file.nameWithoutExtension)?.groupValues?.get(1)
+        // The picture is an extra, so nobody has to wait for it
+        if (id != null) serviceScope.launch { Thumbnails.save(this@DownloadService, id, saved) }
+        item.folder.deleteRecursively()
+        return saved
     }
 
     private fun runDownload(job: DownloadTask) {
-        val label = job.label
+        val tempDir = DownloadTasks.folder(this, job.id).apply { mkdirs() }
         val started = SystemClock.elapsedRealtime()
         report(job, -1, "Preparing")
-
-        if (!FreeTubeApp.ensureYtDlInitialized(application)) {
-            fail(job, FreeTubeApp.ytDlInitError ?: "The download engine failed to start")
-            return
-        }
-
-        // Only for builds without an engine of their own, which start with a very old one
-        if (DownloadEngine.installedVersion(application) == null) {
-            report(job, -1, "Updating the download engine (first time only)")
-            FreeTubeApp.ensureYtDlUpdated(application, force = false)
-        }
-
-        val tempDir = DownloadTasks.folder(this, job.id).apply { mkdirs() }
-        // After an install the converter still has to be unpacked. That can happen meanwhile.
-        val converter = serviceScope.async { FreeTubeApp.ensureFfmpeg(application) }
         try {
-            downloadWithRetry(job, tempDir)
-            val downloaded = SystemClock.elapsedRealtime()
-
-            val targetExt = if (job.format == FORMAT_MP3) "mp3" else "mp4"
-            var outputFiles = finishedFiles(job, tempDir)
-            if (outputFiles.isEmpty()) {
-                throw IllegalStateException("No output file produced")
-            }
-            if (job.format == FORMAT_MP3) {
-                report(job, 99, "Converting")
-                runBlocking { converter.await() }
-                outputFiles = outputFiles.mapIndexed { i, file ->
-                    val which = if (outputFiles.size > 1) "${i + 1} of ${outputFiles.size} • " else ""
-                    report(job, 99, which + "Converting")
-                    convertToMp3(job, file)
-                }
-            }
-            val converted = SystemClock.elapsedRealtime()
-
-            report(job, 99, "Saving")
-            var savedCount = 0
-            var lastSavedName = ""
-            for (file in outputFiles) {
-                // The id is only in the temporary name, to match each file with its thumbnail
-                val videoId = ID_SUFFIX.find(file.nameWithoutExtension)?.groupValues?.get(1)
-                val cleanName = file.nameWithoutExtension.replace(ID_SUFFIX, "").ifBlank { videoId ?: "video" }
-                lastSavedName = saveToDownloads(file, "$cleanName.${file.extension}", targetExt)
-                if (videoId != null) Thumbnails.save(this, videoId, lastSavedName)
-                savedCount++
-            }
-
-            val summary = if (savedCount == 1) {
-                "$lastSavedName is in ${folderFor(targetExt)}"
-            } else {
-                "$savedCount files are in ${folderFor(targetExt)}"
+            val summary = if (job.isPlaylist) runPlaylist(job, tempDir) else {
+                val saved = process(job, Item(job.url, YouTubeUrls.videoId(job.url), File(tempDir, "one")))
+                "$saved is in ${folderFor(job.format)}"
             }
             DownloadTasks.remove(job.id)
-            // Shown when the notification is expanded, to tell a slow network from a slow phone
-            val found = (foundAt[job.id] ?: started) - started
-            val times = "Finding it took ${found / 1000}s, downloading ${(downloaded - started - found) / 1000}s" +
-                if (job.format == FORMAT_MP3) ", converting ${(converted - downloaded) / 1000}s" else "" +
-                    (slowBecause[job.id]?.let { ". It took the slow way: $it" } ?: "")
-            Log.i("DownloadService", "$label: $times (converting ${converted - downloaded} ms)")
-            notifyResult("$label saved", summary, times)
+            val times = if (job.isPlaylist) null else timesOf(job, started)
+            Log.i("DownloadService", "${job.label}: $times")
+            notifyResult("${job.label} saved", summary, times)
             statusListener?.invoke("Saved: $summary")
         } catch (e: Exception) {
             if (job.id in cancelled) return
@@ -514,9 +591,80 @@ class DownloadService : Service() {
             fail(job, DownloadErrors.explain(e.message))
         } finally {
             foundAt.remove(job.id)
+            fetchedAt.remove(job.id)
             slowBecause.remove(job.id)
+            position.remove(job.id)
             tempDir.deleteRecursively()
         }
+    }
+
+    /** Shown when the notification is expanded, to tell a slow network from a slow phone. */
+    private fun timesOf(job: DownloadTask, started: Long): String {
+        val end = SystemClock.elapsedRealtime()
+        val found = foundAt[job.id] ?: started
+        val fetched = fetchedAt[job.id] ?: end
+        fun seconds(from: Long, to: Long) = String.format(Locale.US, "%.1fs", (to - from) / 1000.0)
+        return "Finding it took ${seconds(started, found)}, downloading ${seconds(found, fetched)}, " +
+            "finishing ${seconds(fetched, end)}" + (slowBecause[job.id]?.let { ". It took the slow way: $it" } ?: "")
+    }
+
+    /** Every video is saved as soon as it is done, and one that fails doesn't stop the others. */
+    private fun runPlaylist(job: DownloadTask, tempDir: File): String {
+        val list = File(tempDir, "list.json")
+        if (list.length() == 0L) {
+            report(job, -1, "Reading the playlist")
+            prepareEngine(job)
+            val request = YoutubeDLRequest(job.url).apply {
+                addOption("--flat-playlist")
+                // YouTube's own mixes never end
+                if (Uri.parse(job.url).getQueryParameter("list").orEmpty().startsWith("RD")) {
+                    addOption("--playlist-end", "$MIX_SIZE")
+                }
+                addOption("--yes-playlist")
+                addOption("--dump-single-json")
+                addOption("--no-warnings")
+                dontLinger(this, slowWay = true)
+            }
+            val json = FreeTubeApp.whileEngineInUse {
+                if (job.id in cancelled) throw InterruptedException()
+                EngineRunner.run(application, request, job.id)
+            }
+            list.writeText(json)
+        }
+        val entries = JSONObject(list.readText()).optJSONArray("entries")
+        val ids = (0 until (entries?.length() ?: 0)).mapNotNull { entries?.optJSONObject(it)?.optString("id") }
+            .filter { it.length == 11 }
+        if (ids.isEmpty()) throw IOException("This playlist has no videos that can be downloaded.")
+
+        val savedList = File(tempDir, "saved.txt")
+        val saved = (if (savedList.exists()) savedList.readLines() else emptyList()).toMutableList()
+        var lastError: Exception? = null
+        var refusals = 0
+        for ((i, id) in ids.withIndex()) {
+            val number = "%03d".format(i + 1)
+            if (number in saved) continue
+            if (job.id in cancelled) throw InterruptedException()
+            position[job.id] = (i + 1) to ids.size
+            // Asking about the next one meanwhile, so it can begin right away
+            ids.getOrNull(i + 1)?.let { VideoLookup.prefetch(application, YouTubeUrls.watch(it)) }
+            try {
+                process(job, Item(YouTubeUrls.watch(id), id, File(tempDir, number), namePrefix = "$number - "))
+                saved += number
+                refusals = 0
+                savedList.appendText("$number\n")
+            } catch (e: Exception) {
+                if (job.id in cancelled) throw e
+                Log.w("DownloadService", "Skipping $id", e)
+                lastError = e
+                // YouTube is holding back this network, and asking on and on only makes that last longer
+                refusals = if (DownloadErrors.isNetworkLimit(e.message)) refusals + 1 else 0
+                if (refusals == REFUSALS_IN_A_ROW) break
+            }
+        }
+        if (saved.isEmpty()) throw lastError ?: IOException("Nothing could be downloaded")
+        val missing = ids.size - saved.size
+        return "${saved.size} of ${ids.size} files are in ${folderFor(job.format)}" +
+            if (missing > 0) ". The rest failed: ${DownloadErrors.explain(lastError?.message)}" else ""
     }
 
     /** Failed downloads stay on the page so they can be retried. */
@@ -536,12 +684,16 @@ class DownloadService : Service() {
 
     // The standard folders, which music players, galleries and every file manager look in
     private fun folderFor(ext: String): String {
-        val base = if (ext == "mp3") Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
+        val base = if (ext == FORMAT_MP4) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
         return "$base/$FOLDER"
     }
 
-    private fun saveToDownloads(sourceFile: File, cleanName: String, ext: String): String {
-        val mimeType = if (ext == "mp3") "audio/mpeg" else "video/mp4"
+    private fun save(sourceFile: File, cleanName: String, ext: String): String {
+        val mimeType = when (ext) {
+            FORMAT_MP3 -> "audio/mpeg"
+            FORMAT_M4A -> "audio/mp4"
+            else -> "video/mp4"
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -551,14 +703,14 @@ class DownloadService : Service() {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val resolver = contentResolver
-            val collection = if (ext == "mp3") MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val collection = if (ext == FORMAT_MP4) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             val uri = resolver.insert(collection, values)
                 ?: throw IllegalStateException("Could not create MediaStore entry")
 
             try {
                 resolver.openOutputStream(uri)?.use { out ->
-                    FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+                    FileInputStream(sourceFile).use { input -> input.copyTo(out, 1 shl 20) }
                 } ?: throw IllegalStateException("Could not open output stream")
             } catch (e: Exception) {
                 // Don't leave a half-written hidden file behind when storage is full

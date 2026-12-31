@@ -315,7 +315,7 @@ class DownloadsActivity : AppCompatActivity() {
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(1) ?: continue
                     val mime = cursor.getString(3).orEmpty()
-                    val isAudio = mime.startsWith("audio/") || name.endsWith(".mp3", true)
+                    val isAudio = mime.startsWith("audio/") || name.endsWith(".mp3", true) || name.endsWith(".m4a", true)
                     if (!isAudio && !mime.startsWith("video/")) continue
                     val collection = if (isAudio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                     else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -335,7 +335,7 @@ class DownloadsActivity : AppCompatActivity() {
                 .filter { it.isFile }
                 .sortedByDescending { it.lastModified() }
                 .forEach { file ->
-                    val isAudio = file.extension.equals("mp3", ignoreCase = true)
+                    val isAudio = file.extension.lowercase() in setOf("mp3", "m4a")
                     items.add(DownloadedItem(file.name, Uri.fromFile(file), file, file.length(), isAudio))
                 }
         }
@@ -460,7 +460,7 @@ class DownloadsActivity : AppCompatActivity() {
             val playing = item.id == playingId
             holder.tvName.text = item.title
             val mb = item.sizeBytes / (1024.0 * 1024.0)
-            val size = String.format(Locale.US, "%s • %.1f MB", if (item.isAudio) "MP3" else "MP4", mb)
+            val size = String.format(Locale.US, "%s • %.1f MB", item.name.substringAfterLast('.').uppercase(), mb)
             holder.tvMeta.text = if (playing) "Now playing • $size" else size
             val fraction = positions.fraction(item.id)
             holder.watched.visibility = if (fraction > 0f) View.VISIBLE else View.GONE
