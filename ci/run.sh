@@ -22,16 +22,14 @@ B(){ js watch "'$1: panel='+[...document.querySelectorAll('ytm-engagement-panel'
 drag(){ # x y0 y1 steps hold
  adb shell input motionevent DOWN $1 $2; for i in $(seq 1 $4); do adb shell input motionevent MOVE $1 $(( $2 + ($3-$2)*i/$4 )); done; }
 STATE(){ V=$(adb shell dumpsys activity $P | grep "miniCard" | head -1 | grep -oE "\{[a-f0-9]+ [A-Z.]+"); echo "$1: card=$V $(js watch "'panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement+' v='+new URLSearchParams(location.search).get('v')")" >> $C; }
-STATE start
-adb shell input tap 540 1210; sleep 6; STATE "comments open"; shot 01-comments
-adb shell input swipe 540 790 540 1500 350; sleep 3; STATE "comments slid (want G)"; shot 02-slid
-adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title pull after comments (want V)"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
-sw(){ adb shell input tap 960 2250; sleep 3; for i in 1 2 3; do adb shell input swipe 540 1900 540 900 400; sleep 1; done; adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null
-XY=$(python3 -c "
-import re,sys;s=open('/tmp/u.xml').read();m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s);a,b,c,d=map(int,m.groups());print((a+c)//2,(b+d)//2)"); adb shell input tap $XY; sleep 16; fwd; }
-sw Light; shot 04-to-light; js watch "'after light: '+location.search+' '+matchMedia('(prefers-color-scheme: dark)').matches" >> $C
-sw Dark; shot 05-to-dark; js watch "'after dark: '+location.search+' '+matchMedia('(prefers-color-scheme: dark)').matches" >> $C
-adb shell input keyevent 4; sleep 3; shot 06-mini
+DBG(){ js watch "(()=>{const C='ytm-engagement-panel, bottom-sheet-container, panel-container, [role=\"dialog\"]:not(.error-screen-interstitial)';const at=(x,y)=>{const e=document.elementFromPoint(x,y);let p=[];for(let q=e;q&&p.length<7;q=q.parentElement)p.push(q.tagName.toLowerCase()+(q.getAttribute('role')?'['+q.getAttribute('role')+']':''));return x+','+y+': '+p.join('<')};return '$1 scroll='+scrollY+' rect='+__ftPlayerRect()+' covers='+[...document.querySelectorAll(C)].map(e=>{const b=e.getBoundingClientRect();return e.tagName+[b.left,b.top,b.width,b.height].map(Math.round)}).join(' ; ')+' '+at(206,275)+' '+at(206,120)+' covered='+__ftCovered(.5,275/412)})()" >> $C; }
+DBG before
+adb shell input tap 540 1210; sleep 6; DBG open
+adb shell input swipe 540 790 540 1500 350; sleep 3; DBG closed; shot 01
+adb shell input motionevent DOWN 540 850; for y in 880 920 1000 1100 1200 1350; do adb shell input motionevent MOVE 540 $y; done; shot 02-mid; adb shell input motionevent UP 540 1350; sleep 2; STATE "stepped title pull"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3; DBG again
+adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title swipe 300ms"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
+adb shell input swipe 540 400 540 900 300; sleep 3; STATE "video swipe 300ms"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
+adb shell input swipe 540 850 540 1350 150; sleep 3; STATE "title flick 150ms"
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
