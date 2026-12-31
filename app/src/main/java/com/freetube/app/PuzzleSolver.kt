@@ -25,6 +25,8 @@ object PuzzleSolver {
                 if (!sandbox.isFeatureSupported(JavaScriptSandbox.JS_FEATURE_EVALUATE_WITHOUT_TRANSACTION_LIMIT)) return false
                 sandbox.createIsolate(IsolateStartupParameters()).use { isolate ->
                     val code = "var __out = []; globalThis.console = { log: function(x) { __out.push(String(x)); } };\n" +
+                        // Part of browsers, but not of the bare engine
+                        "globalThis.structuredClone ??= function(x) { return JSON.parse(JSON.stringify(x)); };\n" +
                         script.readText() + "\n;__out.join('\\n');"
                     answer.writeText(isolate.evaluateJavaScriptAsync(code).get(20, TimeUnit.SECONDS))
                 }
@@ -32,7 +34,7 @@ object PuzzleSolver {
             Log.i("PuzzleSolver", "Solved in ${SystemClock.elapsedRealtime() - started} ms")
             answer.length() > 0
         } catch (e: Exception) {
-            Log.w("PuzzleSolver", "Leaving it to QuickJS", e)
+            Log.w("PuzzleSolver", "Leaving it to QuickJS: ${e.toString().take(300)}")
             false
         }
     }

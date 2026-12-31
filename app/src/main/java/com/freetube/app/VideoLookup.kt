@@ -33,6 +33,7 @@ object VideoLookup {
     private const val GOOD_FOR_MS = 2L * 60L * 60L * 1000L
 
     private val worker = Executors.newFixedThreadPool(2) { Thread(it, "lookup").apply { isDaemon = true } }
+    private val namer = Executors.newCachedThreadPool { Thread(it, "names").apply { isDaemon = true } }
     private val asked = ConcurrentHashMap<String, Future<Answer>>()
 
     /** What a lookup is busy with, to show while someone waits for it. */
@@ -109,12 +110,13 @@ object VideoLookup {
         val file = File(File(app.cacheDir, "lookup"), "$id.json")
         if (!FreeTubeApp.ensureYtDlInitialized(app)) return Answer.Failed(problem)
         stages[id] = "Taking the longer way. YouTube said: ${problem.ifBlank { "nothing" }}"
+        val names = namer.submit<DirectDownload.Names?> { DirectDownload.names(id) }
         // TV is FULL without everything that isn't needed for a download
         if (listOf(DownloadService.TV_ARGS, DownloadService.FULL_ARGS).none { askEngine(app, id, file, it) }) {
             return Answer.Failed(problem)
         }
         val found = try {
-            DirectDownload.fromEngine(id, JSONObject(file.readText()))
+            DirectDownload.fromEngine(id, JSONObject(file.readText()), names.get())
         } catch (e: JSONException) {
             Log.w("VideoLookup", "Unexpected answer", e)
             null

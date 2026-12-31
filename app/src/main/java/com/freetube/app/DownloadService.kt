@@ -432,19 +432,21 @@ class DownloadService : Service() {
         FreeTubeApp.ensureFfmpeg(application)
         val audio = File(item.folder, "audio.part")
         val video = File(item.folder, "video.part")
-        val name = "${DirectDownload.fileName(found.title)} [${found.id}]"
+        // For a playlist, the task carries the playlist's title
+        val title = found.title.ifBlank { if (job.isPlaylist) found.id else job.title }
+        val name = "${DirectDownload.fileName(title)} [${found.id}]"
         when (job.format) {
             FORMAT_MP3 -> Mp3Encoder.encode(
-                this, job.id, audio, File(item.folder, "$name.mp3"), found.seconds, found.title, found.author
+                this, job.id, audio, File(item.folder, "$name.mp3"), found.seconds, title, found.author
             )
-            FORMAT_M4A -> packM4a(job, audio, File(item.folder, "$name.m4a"), found.title, found.author)
+            FORMAT_M4A -> packM4a(job, audio, File(item.folder, "$name.m4a"), title, found.author)
             else -> {
                 val joined = File(item.folder, "joined.part")
                 Ffmpeg.run(
                     this, job.id,
                     listOf(
                         "-i", video.absolutePath, "-i", audio.absolutePath, "-map", "0:v", "-map", "1:a",
-                        "-c", "copy", "-metadata", "title=${found.title}", "-f", "mp4", joined.absolutePath
+                        "-c", "copy", "-metadata", "title=$title", "-f", "mp4", joined.absolutePath
                     )
                 )
                 if (!joined.renameTo(File(item.folder, "$name.mp4"))) throw IOException("Could not finish the video")

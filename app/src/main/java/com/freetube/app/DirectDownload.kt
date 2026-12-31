@@ -32,6 +32,7 @@ object DirectDownload {
     )
 
     class Found(
+        /** The title can be empty when YouTube didn't say. */
         val id: String, val title: String, val author: String?, val seconds: Double,
         val audio: Stream, private val videos: List<Stream>,
         /** On [SystemClock.elapsedRealtime]. YouTube refuses the files before this. */
@@ -104,7 +105,7 @@ object DirectDownload {
         return Found(
             id = id,
             title = details.optString("title").ifBlank { id },
-            author = details.optString("author").takeIf { it.isNotBlank() },
+            author = details.optString("author").removeSuffix(" - Topic").takeIf { it.isNotBlank() },
             seconds = details.optString("lengthSeconds").toDoubleOrNull() ?: 0.0,
             audio = stream(audio),
             videos = videos.map { stream(it) },
@@ -112,8 +113,24 @@ object DirectDownload {
         )
     }
 
+    class Names(val title: String, val author: String?)
+
+    /** From YouTube's public service for embedding videos. Null when the video has embedding turned off. */
+    fun names(id: String): Names? = try {
+        val conn = URL("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D$id")
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = 5_000
+        conn.readTimeout = 5_000
+        val answer = JSONObject(conn.inputStream.use { it.readBytes().decodeToString() })
+        answer.optString("title").takeIf { it.isNotBlank() }
+            ?.let { Names(it, answer.optString("author_name").removeSuffix(" - Topic").takeIf { name -> name.isNotBlank() }) }
+    } catch (e: Exception) {
+        Log.w("DirectDownload", "No names for $id: $e")
+        null
+    }
+
     /** Takes the files' addresses out of yt-dlp's answer, or null when it holds nothing suitable. */
-    fun fromEngine(id: String, answer: JSONObject): Found? {
+    fun fromEngine(id: String, answer: JSONObject, names: Names?): Found? {
         val formats = answer.optJSONArray("formats").items()
             .filter { it.optString("protocol") in setOf("https", "http_dash_segments") && it.optLong("filesize") > 0 && it.has("url") }
         fun JSONObject.isNone(codec: String) = optString(codec, "none") == "none"
@@ -132,8 +149,9 @@ object DirectDownload {
         val waitMs = (audio.optLong("available_at") * 1000 - System.currentTimeMillis()).coerceIn(0, 120_000)
         return Found(
             id = id,
-            title = answer.optString("title").ifBlank { id },
-            author = sequenceOf("artist", "uploader").firstNotNullOfOrNull { key ->
+            // The TV player's answer has no title, and yt-dlp then makes one up
+            title = names?.title ?: answer.optString("title").takeUnless { it.startsWith("youtube video #") }.orEmpty(),
+            author = names?.author ?: sequenceOf("artist", "uploader").firstNotNullOfOrNull { key ->
                 if (answer.isNull(key)) null else answer.optString(key).takeIf { it.isNotBlank() }
             },
             seconds = answer.optDouble("duration", 0.0),
