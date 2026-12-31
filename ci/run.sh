@@ -21,28 +21,21 @@ view "https://youtu.be/aqz-KE-bpKQ"; sleep 14; node ci/cdp.mjs 9222 list >> $C
 node ci/cdp.mjs 9222 watch ci/fake.js >> $C; sleep 2
 js watch "window.__log=[];const v0=document.querySelector('video');['pause','play'].forEach(e=>v0.addEventListener(e,()=>__log.push(e)));addEventListener('resize',()=>__log.push('resize '+innerWidth+'x'+innerHeight));document.querySelector('.ytp-cued-thumbnail-overlay')?.remove();document.querySelector('.ytp-large-play-button')?.remove();1"
 js watch "const u=document.createElement('div');u.className='ytp-unmute';document.querySelector('#movie_player').append(u);document.querySelector('video').muted=true;new Promise(r=>setTimeout(()=>{const x='unmute: muted='+document.querySelector('video').muted+' mode='+__ftMode+' n='+document.querySelectorAll('.ytp-unmute').length+' prompt='+getComputedStyle(u).display;u.remove();r(x)},2500))" >> $C
-shot 02-watch
 LOG(){ js watch "'$1: size='+innerWidth+'x'+innerHeight+' paused='+document.querySelector('video').paused+' fs='+!!document.fullscreenElement+' events='+JSON.stringify(__log.splice(0))" >> $C; }
-LOG base
+adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 1; adb shell input tap 300 1360; sleep 2
+D(){ js watch "(()=>{const v=document.querySelector('video'),b=v.getBoundingClientRect(),q=getComputedStyle(v);const e=document.elementsFromPoint(innerWidth/2,80).slice(0,4).map(x=>x.tagName+'#'+x.id+'.'+String(x.className).slice(0,40));return '$1 vid '+[b.left,b.top,b.width,b.height].map(Math.round)+' op='+q.opacity+' vis='+q.visibility+' z='+q.zIndex+' parent='+(v.parentElement.id||v.parentElement.className||v.parentElement.tagName)+' src='+(v.srcObject?'stream':v.src.slice(0,30))+' n='+document.querySelectorAll('video').length+' top='+e.join(' | ')})()" >> $C; }
+shot 02-watch; D before
 adb shell input keyevent 4; sleep 4; shot 03-mini; LOG mini
-adb shell input swipe 800 1950 250 700 400; sleep 2; shot 04-mini-topleft
-adb shell input tap 250 480; adb shell input tap 250 480; sleep 2; shot 05-mini-large
-adb shell input tap 540 520; adb shell input tap 540 520; sleep 2
-adb shell input swipe 300 480 -10 700 400; sleep 2; shot 06-mini-stash
-adb shell input tap 30 650; sleep 2; shot 07-unstash
-adb shell input keyevent 3; sleep 12; shot 08-pip-from-mini; LOG pip-from-mini
-adb shell am start -n $P/.MainActivity; sleep 8; shot 09-back-mini; LOG back
-adb shell input tap 300 540; sleep 3; shot 10-expanded; LOG expanded
-adb shell input tap 960 2250; sleep 3; shot 11-sheet; adb shell input keyevent 4; sleep 1
-adb shell input keyevent 3; sleep 12; shot 12-pip-from-watch; LOG pip-from-watch
-adb shell am start -n $P/.MainActivity; sleep 8; LOG back2
-adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 8; shot 13-landscape; LOG landscape
-adb shell input keyevent 3; sleep 12; shot 14-pip-from-fs; LOG pip-from-fs
-adb shell am start -n $P/.MainActivity; sleep 8; shot 15-back-fs; LOG back-fs
-adb shell settings put system user_rotation 0; sleep 6; shot 16-upright; LOG upright
-adb shell input keyevent 4; sleep 3; adb shell settings put system user_rotation 1; sleep 5; shot 17-browse-sideways; LOG browse-sideways
-adb shell settings put system user_rotation 0; sleep 3
-adb shell input swipe 800 1950 800 2390 200; sleep 3; shot 18-thrown-closed; node ci/cdp.mjs 9222 list >> $C
+adb shell input swipe 800 1950 250 700 400; sleep 2; shot 04-topleft
+adb shell input tap 300 480; sleep 0.05; adb shell input tap 300 480; sleep 3; shot 05-doubletap; LOG doubletap
+adb shell dumpsys window | grep -m1 mCurrentFocus >> $C
+adb shell input keyevent 4; sleep 2; adb shell am start -n $P/.MainActivity; sleep 2; shot 06-state
+adb shell input swipe 400 480 5 700 400; sleep 2; shot 07-stash
+adb shell input tap 40 700; sleep 2; shot 08-unstash
+adb shell input tap 300 1000; sleep 3; shot 09
+adb shell am start -a android.intent.action.VIEW -d "'https://youtu.be/aqz-KE-bpKQ'" $P; sleep 5; shot 10-expanded; D expanded
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 8; shot 11-landscape; D landscape
+adb shell settings put system user_rotation 0; sleep 8; shot 12-upright; D upright; LOG upright
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
