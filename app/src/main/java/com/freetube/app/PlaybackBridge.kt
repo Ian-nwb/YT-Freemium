@@ -969,6 +969,16 @@ class PlaybackBridge(
                     return true;
                 };
 
+                // What is under a touch, given in widths of the screen: 'video', 'title' or 'other'
+                window.__ftTouchArea = function(x, y) {
+                    const el = document.elementFromPoint(x * innerWidth, y * innerWidth);
+                    if (!el || !el.closest) return 'other';
+                    if (el.closest('ytm-engagement-panel, bottom-sheet-container, panel-container, [role="dialog"]')) return 'other';
+                    if (el.closest('ytm-slim-video-metadata-section-renderer')) return 'title';
+                    if (el.closest('#player-container-id, .player-placeholder') || el.tagName === 'VIDEO') return 'video';
+                    return 'other';
+                };
+
                 // Where the video sits on the page, in CSS px: "top,height,viewportWidth"
                 window.__ftPlayerRect = function() {
                     const nodes = document.querySelectorAll('#player-container-id, .player-placeholder, video');

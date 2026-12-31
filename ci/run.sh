@@ -17,14 +17,13 @@ dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "
 C=out/checks.txt
 adb shell settings put global hide_error_dialogs 1
 adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-adb shell svc power stayon false; adb shell settings put system screen_off_timeout 15000
-W(){ echo "$1: $(adb shell dumpsys power | grep -m1 mWakefulness=)" >> $C; }
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 10; adb shell input tap 540 1500 ; sleep 1; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
-node ci/cdp.mjs 9222 watch ci/fake.js >> $C
-sleep 50; W "playing, 50s with a 15s timeout"; js watch "'paused='+document.querySelector('video').paused" >> $C
-adb shell input keyevent 4; sleep 45; W "mini player, 45s"
-js watch "window.__ftPause();1"; sleep 45; W "paused, 45s"
-adb shell input keyevent 224; adb shell wm dismiss-keyguard; sleep 2; js watch "window.__ftPlay();1"; sleep 3; adb shell input keyevent 26; sleep 30; W "power button pressed"; js watch "'still playing with screen off: '+!document.querySelector('video').paused" >> $C
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
+TA(){ js watch "'$1: '+[230,300,350].map(y=>__ftTouchArea(0.4,(y)/innerWidth)).join(',')+' panels='+[...document.querySelectorAll('ytm-engagement-panel,[role=dialog],panel-container')].filter(e=>e.offsetHeight>50).map(e=>e.tagName+Math.round(e.getBoundingClientRect().top)).join(' ')" >> $C; }
+TA "areas at y=230,300,350"
+adb shell input tap 500 1085; sleep 6; shot 01-comments; TA "with comments open"
+adb shell input swipe 540 790 540 1500 350; sleep 3; shot 02-slid-closed; TA "after sliding"
+adb shell input swipe 540 850 540 1450 350; sleep 3; shot 03-title-pull
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 3; adb shell input swipe 540 400 540 1000 350; sleep 3; shot 04-video-pull
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob

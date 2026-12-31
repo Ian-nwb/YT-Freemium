@@ -65,6 +65,8 @@ class BackgroundWebView @JvmOverloads constructor(
     private val swipeUpThresholdPx = 60f * density
 
     private var startedOnVideo = false
+    private var titleConfirmed = false
+    private var touchTime = 0L
     private var fullscreenOnRelease = false
     private var trackingPull = false
     private var pullTriggered = false
@@ -90,12 +92,16 @@ class BackgroundWebView @JvmOverloads constructor(
                     startedOnVideo = startY <= playerBottomPx
                     trackingPull = startedOnVideo ||
                         (scrollY < 24f * density && startY <= playerBottomPx + titleHeightPx)
+                    // The comments panel and menus cover the same spots and have their own slide to
+                    // close, so ask the page what is really under the finger
+                    titleConfirmed = false
+                    if (trackingPull) checkTouchedArea(event.downTime)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (trackingPull && !pullTriggered) {
                         val dx = event.x - startX
                         val dy = event.y - startY
-                        if (dy > pullThresholdPx && dy > abs(dx) * 1.5f) {
+                        if (dy > pullThresholdPx && dy > abs(dx) * 1.5f && (startedOnVideo || titleConfirmed)) {
                             takeOver(event)
                             onPullDownToMiniPlayer?.invoke()
                             return true
@@ -128,6 +134,19 @@ class BackgroundWebView @JvmOverloads constructor(
             return true
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun checkTouchedArea(downTime: Long) {
+        touchTime = downTime
+        val js = "window.__ftTouchArea ? window.__ftTouchArea(${startX / width}, ${startY / width}) : 'other'"
+        evaluateJavascript(js) { area ->
+            if (touchTime != downTime) return@evaluateJavascript
+            when (area.trim('"')) {
+                "title" -> titleConfirmed = true
+                "video" -> Unit
+                else -> trackingPull = false
+            }
+        }
     }
 
     /** Ends the page's own handling of this touch, so it doesn't also scroll or tap. */
