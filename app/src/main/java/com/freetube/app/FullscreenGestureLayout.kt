@@ -26,6 +26,26 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     var gestureListener: GestureListener? = null
     var gesturesEnabled: Boolean = true
 
+    /** See [BackgroundWebView.holdSize]: fullscreen video must not be resized by picture-in-picture. */
+    var holdSize: () -> Boolean = { false }
+    private var normalWidth = 0
+    private var normalHeight = 0
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val tiny = width < 270f * resources.displayMetrics.density
+        if (normalWidth > 0 && (tiny || holdSize())) {
+            super.onMeasure(
+                MeasureSpec.makeMeasureSpec(normalWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(normalHeight, MeasureSpec.EXACTLY)
+            )
+            return
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        normalWidth = measuredWidth
+        normalHeight = measuredHeight
+    }
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop * 2
     private var downX = 0f
     private var downY = 0f

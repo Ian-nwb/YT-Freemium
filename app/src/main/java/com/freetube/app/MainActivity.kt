@@ -11,7 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Rect
+import android.graphics.RectF
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -24,6 +24,7 @@ import android.provider.Settings
 import android.util.Rational
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -81,10 +82,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTopFilter: ImageButton
     private lateinit var tvTopTitle: TextView
     private lateinit var search: SearchOverlay
-    private lateinit var miniPlayerBar: FrameLayout
+    private lateinit var mini: MiniPlayerController
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var tilt: OrientationEventListener
     private lateinit var miniProgress: ProgressBar
-    private lateinit var tvMiniTitle: TextView
-    private lateinit var tvMiniSubtitle: TextView
     private lateinit var btnMiniPlayPause: ImageButton
     private lateinit var btnMiniClose: ImageButton
     private lateinit var fullscreenContainer: FullscreenGestureLayout
@@ -124,6 +125,9 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = Tab.HOME
     private var browseFailed = false
     private var suppressPip = false
+    private var miniOnLeft = false
+    private var fullscreenByRotation = false
+    private var holdPortrait = false
     private var videoWidth = 16
     private var videoHeight = 9
 
@@ -144,7 +148,7 @@ class MainActivity : AppCompatActivity() {
     private var noIdlePauseEnabled: Boolean = true
     private var noPreviewEnabled: Boolean = true
     private var swipeGesturesEnabled: Boolean = true
-    private var screenLockFeatureEnabled: Boolean = true
+    private var screenLockFeatureEnabled: Boolean = false
     private var audioFxEnabled: Boolean = false
     private var eqPreset: String = EQ_FLAT
     private var volumeBoost: Float = 1.0f
@@ -167,7 +171,7 @@ class MainActivity : AppCompatActivity() {
         powerManager = getSystemService(PowerManager::class.java)
         webView = findViewById(R.id.webView)
         browseWebView = findViewById(R.id.browseWebView)
-        miniPlayerBar = findViewById(R.id.miniPlayerBar)
+        rootContainer = findViewById(R.id.rootContainer)
         miniProgress = findViewById(R.id.miniProgress)
         browseArea = findViewById(R.id.browseArea)
         browseRefresh = findViewById(R.id.browseRefresh)
@@ -178,8 +182,6 @@ class MainActivity : AppCompatActivity() {
         btnTopBack = findViewById(R.id.btnTopBack)
         btnTopFilter = findViewById(R.id.btnTopFilter)
         tvTopTitle = findViewById(R.id.tvTopTitle)
-        tvMiniTitle = findViewById(R.id.tvMiniTitle)
-        tvMiniSubtitle = findViewById(R.id.tvMiniSubtitle)
         btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
         btnMiniClose = findViewById(R.id.btnMiniClose)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
@@ -241,7 +243,7 @@ class MainActivity : AppCompatActivity() {
         noIdlePauseEnabled = prefs.getBoolean(KEY_NO_IDLE_PAUSE, true)
         noPreviewEnabled = prefs.getBoolean(KEY_NO_PREVIEW, true)
         swipeGesturesEnabled = prefs.getBoolean(KEY_SWIPE_GESTURES, true)
-        screenLockFeatureEnabled = prefs.getBoolean(KEY_SCREEN_LOCK_ENABLED, true)
+        screenLockFeatureEnabled = prefs.getBoolean(KEY_SCREEN_LOCK_ENABLED, false)
         audioFxEnabled = prefs.getBoolean(KEY_AUDIO_FX_ENABLED, false)
         eqPreset = prefs.getString(KEY_EQ_PRESET, EQ_FLAT) ?: EQ_FLAT
         volumeBoost = prefs.getFloat(KEY_VOLUME_BOOST, 1.0f)
@@ -527,7 +529,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleExternalLink(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase()
         if (scheme == "intent" || scheme == "vnd.youtube") return true
-        if ((scheme == "https" || scheme == "http") && YouTubeUrls.isInAppHost(uri.host)) return false
+        if ((scheme == "https" || scheme == "http") && YouTubeUrls.staysInApp(uri)) return false
         try {
             launchAway(Intent(Intent.ACTION_VIEW, uri))
         } catch (_: Exception) {
@@ -695,13 +697,82 @@ class MainActivity : AppCompatActivity() {
         webView.onPullDownToMiniPlayer = {
             if (playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
         }
-        miniPlayerBar.setOnClickListener { setPlayerState(PlayerState.EXPANDED) }
+        webView.holdSize = { isInPictureInPictureMode }
+        fullscreenContainer.holdSize = { isInPictureInPictureMode }
+
+        mini = MiniPlayerController(
+            player = webView,
+            card = findViewById(R.id.miniCard),
+            topInset = resources.getDimension(R.dimen.topbar_height),
+            bottomInset = resources.getDimension(R.dimen.nav_height),
+            onExpand = { setPlayerState(PlayerState.EXPANDED) },
+            onClose = { closePlayer() },
+            onMoved = { left ->
+                miniOnLeft = left
+                updateFloatingControlsVisibility()
+            }
+        )
+        rootContainer.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                rootContainer.post { if (isInPictureInPictureMode) fitPip() else mini.relayout() }
+            }
+        }
         btnMiniPlayPause.setOnClickListener {
             webView.onResume()
             webView.resumeTimers()
             webView.evaluateJavascript("window.__ftToggle && window.__ftToggle();", null)
         }
         btnMiniClose.setOnClickListener { closePlayer() }
+
+        // Rotation behaves like the YouTube app: sideways is fullscreen, upright leaves it
+        tilt = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(degrees: Int) {
+                if (degrees == ORIENTATION_UNKNOWN) return
+                val sideways = degrees in 60..120 || degrees in 240..300
+                val upright = degrees !in 30..330
+                if (upright && holdPortrait) {
+                    holdPortrait = false
+                    updateOrientation()
+                }
+                if (sideways && customView != null && !fullscreenByRotation && autoRotateOn()) {
+                    fullscreenByRotation = true
+                    updateOrientation()
+                }
+            }
+        }
+    }
+
+    private fun autoRotateOn(): Boolean =
+        Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+
+    /** On phones only the video rotates; browsing stays upright. */
+    private fun updateOrientation() {
+        val phone = resources.configuration.smallestScreenWidthDp < 600
+        requestedOrientation = when {
+            customView != null && videoHeight > videoWidth -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            customView != null && !fullscreenByRotation -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            customView != null || !phone -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            playerState == PlayerState.EXPANDED && !holdPortrait && videoWidth >= videoHeight ->
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    /**
+     * Browsers only allow fullscreen from a real tap, so this drops an invisible layer on the page
+     * and taps it; the layer's click handler then turns fullscreen on.
+     */
+    private fun enterFullscreenByRotation() {
+        webView.postDelayed({
+            val sideways = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (!sideways || playerState != PlayerState.EXPANDED || customView != null || isInPictureInPictureMode) {
+                return@postDelayed
+            }
+            fullscreenByRotation = true
+            webView.evaluateJavascript("!!(window.__ftArmFullscreen && window.__ftArmFullscreen());") { armed ->
+                if (armed == "true") dispatchNativeTap(0.5f, 0.5f)
+            }
+        }, 300)
     }
 
     private fun playVideo(url: String) {
@@ -713,6 +784,7 @@ class MainActivity : AppCompatActivity() {
 
         currentUrl = url
         currentTitle = "FreeTube"
+        holdPortrait = false
         videoWidth = 16
         videoHeight = 9
         playerSpinner.visibility = View.VISIBLE
@@ -734,16 +806,10 @@ class MainActivity : AppCompatActivity() {
         val previous = playerState
         playerState = state
         val navHeight = resources.getDimensionPixelSize(R.dimen.nav_height)
-        val miniHeight = resources.getDimensionPixelSize(R.dimen.mini_height)
-        val mini = state == PlayerState.MINI
+        val docked = state == PlayerState.MINI
 
-        webView.animate().cancel()
         webView.acceptsTouch = state == PlayerState.EXPANDED || state == PlayerState.SHORTS
         webView.visibility = if (state == PlayerState.HIDDEN) View.INVISIBLE else View.VISIBLE
-        miniPlayerBar.visibility = if (mini) View.VISIBLE else View.GONE
-        browseArea.updateLayoutParams<FrameLayout.LayoutParams> {
-            bottomMargin = navHeight + if (mini) miniHeight else 0
-        }
         webView.updateLayoutParams<FrameLayout.LayoutParams> {
             bottomMargin = if (state == PlayerState.SHORTS) navHeight else 0
         }
@@ -755,73 +821,56 @@ class MainActivity : AppCompatActivity() {
             browseWebView.onResume()
         }
 
-        if (mini) {
+        if (docked) {
             webView.keepActive = isPlaying
             webView.onResume()
             webView.resumeTimers()
             webView.evaluateJavascript("window.__ftResetPullTouch && window.__ftResetPullTouch();", null)
-            dockPlayer(animate)
             updateMiniPlayerUi()
+            refreshPlayerBounds { if (playerState == PlayerState.MINI) mini.show(animate) }
         } else {
-            undockPlayer(animate && previous == PlayerState.MINI && state == PlayerState.EXPANDED)
+            mini.hide(animate && previous == PlayerState.MINI && state == PlayerState.EXPANDED)
         }
+        updateOrientation()
         updateNavUi()
         updateFloatingControlsVisibility()
         updatePipParams()
     }
 
-    /**
-     * Shrinks the live player into the mini bar with view transforms only. The WebView keeps its
-     * full layout size, because a real resize makes the site pause or collapse the video.
-     */
-    private fun dockPlayer(animate: Boolean) {
+    /** Asks the page where the video is. Everything that moves the player relies on this. */
+    private fun refreshPlayerBounds(then: () -> Unit = {}) {
         webView.evaluateJavascript("window.__ftPlayerRect ? window.__ftPlayerRect() : ''") { raw ->
-            if (playerState != PlayerState.MINI) return@evaluateJavascript
+            val parts = raw.trim('"').split(',').mapNotNull { it.toFloatOrNull() }
             val width = webView.width.toFloat()
-            if (width <= 0f) return@evaluateJavascript
-            val parts = raw.trim('"').split(',').mapNotNull { it.toFloatOrNull() }
-            val pxPerCss = if (parts.size == 3 && parts[2] > 0f) width / parts[2] else 1f
-            val top = if (parts.size == 3) parts[0] * pxPerCss else 0f
-            val height = if (parts.size == 3) parts[1] * pxPerCss else width * 9f / 16f
-
-            val slotWidth = resources.getDimension(R.dimen.mini_video_width)
-            val slotHeight = resources.getDimension(R.dimen.mini_height)
-            val slotTop = webView.height - resources.getDimension(R.dimen.nav_height) - slotHeight
-            val scale = minOf(slotWidth / width, slotHeight / height)
-
-            webView.clipBounds = Rect(0, top.roundToInt(), width.roundToInt(), (top + height).roundToInt())
-            webView.pivotX = 0f
-            webView.pivotY = 0f
-            webView.animate()
-                .scaleX(scale)
-                .scaleY(scale)
-                .translationX((slotWidth - width * scale) / 2f)
-                .translationY(slotTop + (slotHeight - height * scale) / 2f - top * scale)
-                .setDuration(if (animate) DOCK_MS else 0L)
-                .start()
-        }
-    }
-
-    private fun undockPlayer(animate: Boolean) {
-        webView.clipBounds = null
-        if (animate) {
-            webView.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
-                .setDuration(DOCK_MS).start()
-        } else {
-            webView.scaleX = 1f
-            webView.scaleY = 1f
-            webView.translationX = 0f
-            webView.translationY = 0f
-        }
-    }
-
-    private fun refreshPlayerBounds() {
-        if (playerState != PlayerState.EXPANDED) return
-        webView.evaluateJavascript("window.__ftPlayerRect ? window.__ftPlayerRect() : ''") { raw ->
-            val parts = raw.trim('"').split(',').mapNotNull { it.toFloatOrNull() }
-            if (parts.size == 3 && parts[2] > 0f) {
-                webView.playerBottomPx = (parts[0] + parts[1]) * webView.width / parts[2]
+            if (width > 0f) {
+                val region = if (parts.size == 3 && parts[2] > 0f) {
+                    val px = width / parts[2]
+                    RectF(0f, parts[0] * px, width, (parts[0] + parts[1]) * px)
+                } else {
+                    RectF(0f, 0f, width, width * 9f / 16f)
+                }
+                mini.videoRegion = region
+                webView.playerBottomPx = region.bottom
             }
+            then()
+        }
+    }
+
+    /** Fills the picture-in-picture window with the video while the page keeps its full size. */
+    private fun fitPip() {
+        val w = rootContainer.width.toFloat()
+        val h = rootContainer.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        if (customView != null) {
+            val scale = maxOf(w / fullscreenContainer.width, h / fullscreenContainer.height)
+            fullscreenContainer.pivotX = 0f
+            fullscreenContainer.pivotY = 0f
+            fullscreenContainer.scaleX = scale
+            fullscreenContainer.scaleY = scale
+            fullscreenContainer.translationX = (w - fullscreenContainer.width * scale) / 2f - fullscreenContainer.left
+            fullscreenContainer.translationY = (h - fullscreenContainer.height * scale) / 2f - fullscreenContainer.top
+        } else {
+            mini.fillWindow(w, h)
         }
     }
 
@@ -831,9 +880,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateMiniPlayerUi(positionMs: Long = -1L, durationMs: Long = -1L) {
         if (playerState != PlayerState.MINI) return
-        tvMiniTitle.text = currentTitle
-        tvMiniSubtitle.text = if (isPlaying) "Playing" else "Paused"
-        btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        mini.setPlaying(isPlaying)
         if (positionMs >= 0 && durationMs > 0) {
             miniProgress.progress = (positionMs * 1000 / durationMs).toInt()
         }
@@ -860,12 +907,15 @@ class MainActivity : AppCompatActivity() {
             // Shorts keeps its like/comment buttons bottom-right, so the button moves up there
             val margin = when (playerState) {
                 PlayerState.HIDDEN -> 52 + 16
-                PlayerState.MINI -> 52 + 60 + 16
+                PlayerState.MINI -> 52 + 16
                 else -> 24
             }
             fabDownload.updateLayoutParams<FrameLayout.LayoutParams> {
-                gravity = Gravity.END or
+                // Stay out of the way of the floating mini player
+                val side = if (playerState == PlayerState.MINI && !miniOnLeft) Gravity.START else Gravity.END
+                gravity = side or
                     if (playerState == PlayerState.SHORTS) Gravity.TOP else Gravity.BOTTOM
+                marginStart = dpToPx(16)
                 topMargin = dpToPx(8)
                 bottomMargin = dpToPx(margin)
             }
@@ -908,6 +958,7 @@ class MainActivity : AppCompatActivity() {
                     currentTitle = title
                     currentUrl = url
                     updateMiniPlayerUi(positionMs, durationMs)
+                    if (!isInPictureInPictureMode) refreshPlayerBounds()
                     if (changed) updatePipParams()
                     if (playing) playerSpinner.visibility = View.GONE
                     syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
@@ -973,7 +1024,10 @@ class MainActivity : AppCompatActivity() {
                     openUrl(url)
                     return true
                 }
-                return handleExternalLink(uri)
+                val leaving = handleExternalLink(uri)
+                // The video itself led elsewhere: don't leave an empty player behind
+                if (leaving && !isVideoUrl(webView.url.orEmpty())) closePlayer()
+                return leaving
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -1040,12 +1094,13 @@ class MainActivity : AppCompatActivity() {
                 customView = view
                 customViewCallback = callback
                 fullscreenContainer.addView(view)
+                fullscreenContainer.scaleX = 1f
+                fullscreenContainer.scaleY = 1f
+                fullscreenContainer.translationX = 0f
+                fullscreenContainer.translationY = 0f
                 fullscreenContainer.visibility = View.VISIBLE
-                requestedOrientation = if (videoHeight > videoWidth) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                }
+                updateOrientation()
+                tilt.enable()
                 setFullscreenSystemBars(true)
                 updateFloatingControlsVisibility()
             }
@@ -1059,7 +1114,10 @@ class MainActivity : AppCompatActivity() {
                 brightnessLevel = -1f
                 window.attributes = window.attributes.apply { screenBrightness = -1f }
                 tvGestureHud.visibility = View.GONE
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                // Leaving with the button while the phone is still sideways goes back upright
+                holdPortrait = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                fullscreenByRotation = false
+                updateOrientation()
                 setFullscreenSystemBars(false)
                 updateFloatingControlsVisibility()
             }
@@ -1068,7 +1126,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (playerState == PlayerState.MINI) webView.post { dockPlayer(animate = false) }
+        if (isInPictureInPictureMode) return
+        val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (landscape && playerState == PlayerState.EXPANDED && customView == null) {
+            enterFullscreenByRotation()
+        } else if (!landscape && customView != null && fullscreenByRotation) {
+            webView.webChromeClient?.onHideCustomView()
+        }
         updateFloatingControlsVisibility()
     }
 
@@ -1191,16 +1255,17 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
             search.close()
-            if (playerState == PlayerState.MINI) setPlayerState(PlayerState.EXPANDED, animate = false)
+            fitPip()
+        } else {
+            fullscreenContainer.scaleX = 1f
+            fullscreenContainer.scaleY = 1f
+            fullscreenContainer.translationX = 0f
+            fullscreenContainer.translationY = 0f
+            mini.leaveWindow()
+            // Coming back while still sideways goes straight back to fullscreen
+            if (playerState == PlayerState.EXPANDED && customView == null) enterFullscreenByRotation()
         }
-        // Without this the PiP window shows a shrunken web page instead of just the video
-        val videoOnly = isInPictureInPictureMode && customView == null
-        webView.evaluateJavascript("window.__ftSetPip && window.__ftSetPip($videoOnly);", null)
-        if (playerState == PlayerState.SHORTS) {
-            webView.updateLayoutParams<FrameLayout.LayoutParams> {
-                bottomMargin = if (isInPictureInPictureMode) 0 else resources.getDimensionPixelSize(R.dimen.nav_height)
-            }
-        }
+        webView.keepActive = isPlaying
         updateFloatingControlsVisibility()
     }
 
@@ -1724,6 +1789,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         search.release()
+        mini.release()
+        tilt.disable()
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         PlaybackService.mediaCommandListener = null
         PlaybackService.seekCommandListener = null
@@ -1741,7 +1808,6 @@ class MainActivity : AppCompatActivity() {
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=" +
                 "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"
         private const val BLANK = "about:blank"
-        private const val DOCK_MS = 220L
         private val URL_REGEX = Regex("""https?://\S+""")
 
         private const val PREFS_NAME = "freetube_prefs"
@@ -1756,7 +1822,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_NO_IDLE_PAUSE = "no_idle_pause_enabled"
         private const val KEY_NO_PREVIEW = "no_preview_enabled"
         private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
-        private const val KEY_SCREEN_LOCK_ENABLED = "screen_lock_feature_enabled"
+        private const val KEY_SCREEN_LOCK_ENABLED = "screen_lock_opt_in"
         private const val KEY_AUDIO_FX_ENABLED = "audio_fx_enabled"
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_VOLUME_BOOST = "volume_boost"

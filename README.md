@@ -4,14 +4,15 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 
 ## Features
 - **Native App Shell:** Native top bar, bottom navigation (Home, Shorts, Subscriptions, You), pull-to-refresh, offline screen, and a search screen with suggestions and history. The website's own header and tab bar are hidden.
-- **Live Mini Player:** Pull the video down (or press Back) to keep watching in a docked player while you browse. Tapping a channel or playlist docks the video instead of stopping it.
+- **Live Mini Player:** Pull the video down (or press Back) to keep watching in a floating player while you browse. Drag it to any corner, double-tap to resize, push it off the side to tuck it away, or throw it down to close.
+- **Rotation:** Turn the phone sideways for fullscreen and upright to leave it, like the YouTube app.
 - **No Preview Autoplay:** Stops videos from playing by themselves in the feed (toggle in the floating button).
 - **Background & Screen-Off Playback:** Keeps audio playing when switching apps or locking the screen via a foreground media service.
 - **Lock-Screen Media Controls:** Video artwork, live scrubbable seekbar, Previous / -10s / Play-Pause / +10s / Next, and headphone unplug auto-pause.
 - **Data Saver Play Modes:** Switch between **Normal**, **Audio Only** (144p hidden stream), and **Video Only** (muted 360p).
 - **Default Quality Lock:** Lock preferred playback quality (`Auto`, `360p`, `480p`, `720p`, `1080p`).
 - **Fullscreen Swipe Gestures:** Swipe up/down on the left for brightness and on the right for volume (toggleable on/off), with floating controls automatically hidden in fullscreen.
-- **Touch Lock (Screen Lock):** Lock the screen during playback to prevent accidental taps in bed or in a pocket (can be disabled completely in Controls & Focus).
+- **Touch Lock (Screen Lock):** Lock the screen during playback to prevent accidental taps in bed or in a pocket (off by default; turn on Screen Lock in Controls & Focus).
 - **Equalizer & Volume Boost (Bypass Volume):** Toggleable Web Audio 3-band EQ (`Flat`, `Bass Boost`, `Vocal`, `Rock`, `Late Night`) and volume boost up to `250%` with a soft limiter.
 - **Custom Start Page & Share-to-FreeTube:** Launch directly into **Home**, **Subscriptions**, **Search**, or **Downloads**, and share any YouTube link from other apps straight into FreeTube.
 - **Focus Filters:** Optional toggles to hide **Shorts**, **Comments**, and **Related Videos**.

@@ -87,6 +87,8 @@ class PlaybackBridge(
             "'ytm-mobile-topbar-renderer, .mobile-topbar-header-background, ytm-pivot-bar-renderer" +
                 "{ display: none !important; }\\n" +
                 "ytm-app { padding-top: 0 !important; padding-bottom: 0 !important; }\\n" +
+                ".rich-grid-sticky-header ytm-feed-filter-chip-bar-renderer:not(.filter-chip-bar-out) { top: 0 !important; }\\n" +
+                "ytm-engagement-panel { top: 0 !important; }\\n" +
                 ".player-container.sticky-player { top: 0 !important; }\\n" +
                 "* { -webkit-tap-highlight-color: transparent !important; }\\n" +
                 "a, button, img, h2, h3, h4 { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }\\n'"
@@ -235,6 +237,7 @@ class PlaybackBridge(
                         holdUntilMs = 0;
                     }
                     window.__ftUserPaused = false;
+                    if (window.__ftMode !== 'video_only') undoAutoplayMute(document.querySelector('video'), getPlayer());
                     syncState();
                 }
 
@@ -416,27 +419,12 @@ class PlaybackBridge(
                             '{ display: none !important; }\n';
                     }
 
-                    // Picture-in-picture: show only the video, edge to edge
-                    rules +=
-                        'html.__ft_mini_player, html.__ft_mini_player body { overflow: hidden !important; background: #000 !important; }\n' +
-                        'html.__ft_mini_player ytm-mobile-topbar-renderer,' +
-                        'html.__ft_mini_player header,' +
-                        'html.__ft_mini_player #header-bar,' +
-                        'html.__ft_mini_player ytm-single-column-watch-next-results-renderer,' +
-                        'html.__ft_mini_player ytm-pivot-bar-renderer,' +
-                        'html.__ft_mini_player .player-controls-content,' +
-                        'html.__ft_mini_player #player-control-container,' +
-                        'html.__ft_mini_player .ytp-large-play-button,' +
-                        'html.__ft_mini_player .ytp-chrome-top,' +
-                        'html.__ft_mini_player .ytp-chrome-bottom' +
-                        '{ display: none !important; }\n' +
-                        'html.__ft_mini_player #player-container-id,' +
-                        'html.__ft_mini_player #player,' +
-                        'html.__ft_mini_player .player-container,' +
-                        'html.__ft_mini_player #movie_player' +
-                        '{ position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; margin: 0 !important; padding: 0 !important; z-index: 99999 !important; background: #000 !important; }\n' +
-                        'html.__ft_mini_player video' +
-                        '{ position: fixed !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; left: 0 !important; top: 0 !important; transform: none !important; }\n';
+                    rules += '.ytp-unmute, .ytp-unmute-popup-container { display: none !important; }\n' +
+                        '#player-container-id:fullscreen, #player-container-id:fullscreen #player,' +
+                        '#player-container-id:fullscreen #movie_player' +
+                        '{ width: 100vw !important; height: 100vh !important; max-height: none !important; }\n' +
+                        '#player-container-id:fullscreen video' +
+                        '{ position: fixed !important; left: 0 !important; top: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; }\n';
 
                     let styleEl = document.getElementById(styleId);
                     if (!rules) {
@@ -482,6 +470,26 @@ class PlaybackBridge(
                 let lastSpeedKey = '';
                 let mutedByMode = false;
 
+                // YouTube starts videos muted behind a "Tap to unmute" button when they begin without
+                // a tap on its own page. Turn the sound on, but leave a mute the user sets alone.
+                let muteSrc = null;
+                let muteUntil = 0;
+                function undoAutoplayMute(v, player) {
+                    if (!v) return;
+                    if (v.src !== muteSrc) {
+                        muteSrc = v.src;
+                        muteUntil = Date.now() + 8000;
+                    }
+                    if (!v.muted) return;
+                    const prompting = Array.from(document.querySelectorAll('.ytp-unmute')).some(function(el) {
+                        return el.style.display !== 'none';
+                    });
+                    const justTouched = Date.now() - lastUserTouchMs < 1300;
+                    if (!prompting && (Date.now() > muteUntil || justTouched)) return;
+                    try { if (player && typeof player.unMute === 'function') player.unMute(); } catch (e) {}
+                    v.muted = false;
+                }
+
                 // Only undo a mute that Video Only mode set, never one the user chose
                 function releaseModeMute(v) {
                     if (mutedByMode && v) {
@@ -506,6 +514,8 @@ class PlaybackBridge(
                             try { v.playbackRate = targetSpeed; } catch (e) {}
                         }
                     }
+
+                    if (mode !== 'video_only') undoAutoplayMute(v, player);
 
                     let desiredQuality = window.__ftQuality || 'auto';
                     if (mode === 'audio_only') {
@@ -837,8 +847,36 @@ class PlaybackBridge(
                     }
                 }, 800);
 
-                window.__ftSetPip = function(on) {
-                    document.documentElement.classList.toggle('__ft_mini_player', Boolean(on));
+                // Rotating the phone: an invisible layer receives one real tap from the app, because
+                // fullscreen is refused without one
+                window.__ftArmFullscreen = function() {
+                    const v = document.querySelector('video');
+                    if (!v || document.fullscreenElement) return false;
+                    const layer = document.createElement('div');
+                    layer.style.cssText = 'position:fixed;inset:0;z-index:2147483647;';
+                    ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'mouseup'].forEach(function(evt) {
+                        layer.addEventListener(evt, function(e) { e.stopPropagation(); }, false);
+                    });
+                    layer.addEventListener('click', function(e) {
+                        e.stopPropagation();
+                        layer.remove();
+                        lastUserTouchMs = 0;
+                        const button = document.querySelector(
+                            '#player-control-container button.fullscreen-icon,' +
+                            '#player-control-container button[aria-label*="full screen" i],' +
+                            '#player-control-container button[aria-label*="fullscreen" i],' +
+                            '.ytp-fullscreen-button'
+                        );
+                        if (button) button.click();
+                        setTimeout(function() {
+                            if (document.fullscreenElement) return;
+                            const box = document.getElementById('player-container-id') || v;
+                            box.requestFullscreen().catch(function(){});
+                        }, 150);
+                    }, false);
+                    document.body.appendChild(layer);
+                    setTimeout(function() { layer.remove(); }, 1500);
+                    return true;
                 };
 
                 // Where the video sits on the page, in CSS px: "top,height,viewportWidth"

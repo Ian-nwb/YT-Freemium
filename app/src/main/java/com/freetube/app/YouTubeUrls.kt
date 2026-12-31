@@ -20,6 +20,11 @@ object YouTubeUrls {
             h.startsWith("accounts.google.") || h == "accounts.youtube.com"
     }
 
+    /** Google's "unusual traffic" check has to be answered in the app, or the video never opens. */
+    fun staysInApp(uri: Uri): Boolean =
+        isInAppHost(uri.host) ||
+            (uri.host?.lowercase() == "www.google.com" && uri.path?.startsWith("/sorry") == true)
+
     /** Turns any YouTube link into its m.youtube.com form, or null if it isn't a YouTube link. */
     fun normalize(raw: String): String? {
         val uri = try { Uri.parse(raw.trim()) } catch (_: Exception) { return null }

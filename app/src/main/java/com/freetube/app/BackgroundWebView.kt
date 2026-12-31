@@ -31,6 +31,31 @@ class BackgroundWebView @JvmOverloads constructor(
     /** Bottom of the video on screen, so a pull only starts on the player itself. */
     var playerBottomPx: Float = 0f
 
+    /**
+     * When this returns true the view keeps its last normal size whatever its parent asks for.
+     * YouTube pauses the video when its viewport shrinks, so in picture-in-picture the page must
+     * not notice the small window; the picture is scaled to fit instead.
+     */
+    var holdSize: () -> Boolean = { false }
+    private var normalWidth = 0
+    private var normalHeight = 0
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        // The window can shrink a moment before Android reports picture-in-picture
+        val tiny = width < MIN_NORMAL_WIDTH_DP * density
+        if (normalWidth > 0 && (tiny || holdSize())) {
+            super.onMeasure(
+                MeasureSpec.makeMeasureSpec(normalWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(normalHeight, MeasureSpec.EXACTLY)
+            )
+            return
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        normalWidth = measuredWidth
+        normalHeight = measuredHeight
+    }
+
     private val density = context.resources.displayMetrics.density
     private val pullThresholdPx = 85f * density
 
@@ -106,5 +131,9 @@ class BackgroundWebView @JvmOverloads constructor(
 
     override fun onPause() {
         // Intentionally no-op so background & screen-off playback is never paused
+    }
+
+    private companion object {
+        const val MIN_NORMAL_WIDTH_DP = 270f
     }
 }
