@@ -11,6 +11,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
@@ -103,6 +104,9 @@ class FreeTubeApp : Application() {
         super.onCreate()
         createNotificationChannels()
         appScope.launch {
+            // Unpacking and updating the download engine is heavy; let the home page load first.
+            // A download started earlier than this prepares the engine itself.
+            delay(20_000)
             if (ensureYtDlInitialized(this@FreeTubeApp)) {
                 ensureYtDlUpdated(this@FreeTubeApp, force = false)
             }

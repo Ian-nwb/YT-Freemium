@@ -94,7 +94,8 @@ class PlaybackBridge(
                 "{ display: none !important; }\\n" +
                 "ytm-app { padding-top: 0 !important; padding-bottom: 0 !important; }\\n" +
                 ".rich-grid-sticky-header ytm-feed-filter-chip-bar-renderer:not(.filter-chip-bar-out) { top: 0 !important; }\\n" +
-                "ytm-engagement-panel { top: 0 !important; }\\n" +
+                "@media (orientation: portrait) { ytm-engagement-panel { top: 56.25vw !important; } }\\n" +
+                "ytm-related-chip-cloud-renderer { top: calc(48px + 56.25vw) !important; }\\n" +
                 ".player-container.sticky-player { top: 0 !important; }\\n" +
                 "* { -webkit-tap-highlight-color: transparent !important; }\\n" +
                 "a, button, img, h2, h3, h4 { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }\\n'"
@@ -516,6 +517,8 @@ class PlaybackBridge(
                 }
 
                 let lastQualityKey = '';
+                let lastCssKey = '';
+                let cssAge = 0;
                 let lastSpeedKey = '';
                 let mutedByMode = false;
 
@@ -591,7 +594,13 @@ class PlaybackBridge(
                         }
                     }
 
-                    applyCssFilters();
+                    // Scanning the page is the slow part, so do it on changes and every few seconds
+                    const cssKey = location.href + window.__ftHideShorts + window.__ftHideComments + window.__ftHideRelated;
+                    if (cssKey !== lastCssKey || ++cssAge >= 4) {
+                        lastCssKey = cssKey;
+                        cssAge = 0;
+                        applyCssFilters();
+                    }
                 }
 
                 window.__ftResetPullTouch = function() {
@@ -825,42 +834,6 @@ class PlaybackBridge(
                     ftGain.gain.value = boost;
                 }
 
-                // The topic chips under the video stick at header height + video height. The header is
-                // hidden, so without this they float 48px too low. Matches any bar placed that way.
-                function closeWatchGap() {
-                    if (location.pathname !== '/watch') return;
-                    const box = document.querySelector('#player-container-id');
-                    let edge = box ? box.getBoundingClientRect().bottom : 0;
-                    if (edge < 60) {
-                        const spare = document.querySelector('.player-placeholder');
-                        edge = spare ? spare.offsetHeight : 0;
-                    }
-                    if (edge < 60 || edge > innerHeight * 0.8) return;
-                    document.querySelectorAll('[data-ft-stick]').forEach(function(el) {
-                        el.style.setProperty('top', edge + 'px', 'important');
-                    });
-                    [20, 60, 100].forEach(function(below) {
-                        document.elementsFromPoint(innerWidth / 2, edge + below).forEach(function(hit) {
-                            for (let el = hit; el && el !== document.body; el = el.parentElement) {
-                                if (el.hasAttribute('data-ft-stick')) return;
-                                const cs = getComputedStyle(el);
-                                if (cs.position !== 'sticky' && cs.position !== 'fixed') continue;
-                                const extra = parseFloat(cs.top) - edge;
-                                if (extra >= 40 && extra <= 56) {
-                                    el.setAttribute('data-ft-stick', '');
-                                    el.style.setProperty('top', edge + 'px', 'important');
-                                }
-                            }
-                        });
-                    });
-                }
-                let gapQueued = false;
-                origWinAdd.call(window, 'scroll', function() {
-                    if (gapQueued) return;
-                    gapQueued = true;
-                    setTimeout(function() { gapQueued = false; closeWatchGap(); }, 100);
-                }, { passive: true });
-
                 let lastFullscreen = false;
                 function syncFullscreen() {
                     const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
@@ -914,7 +887,6 @@ class PlaybackBridge(
                     tryAutoSkipAd();
                     preventIdlePause();
                     syncFullscreen();
-                    closeWatchGap();
                     tickCount++;
                     if (location.href !== lastUrl || document.title !== lastTitle) {
                         lastUrl = location.href;
@@ -1109,6 +1081,14 @@ class PlaybackBridge(
                     return origPlay.call(this);
                 };
 
+                function videoTitle(link) {
+                    const card = link.closest(
+                        'ytm-media-item, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-shorts-lockup-view-model'
+                    ) || link;
+                    const head = card.querySelector('h3, h4, [role="heading"]');
+                    return ((head && head.innerText) || link.getAttribute('aria-label') || '').trim();
+                }
+
                 function isPlayable(path) {
                     return path.indexOf('/watch') === 0 || path.indexOf('/shorts/') === 0;
                 }
@@ -1135,7 +1115,7 @@ class PlaybackBridge(
                     if (isPlayable(u.pathname)) {
                         e.preventDefault();
                         e.stopImmediatePropagation();
-                        window.FreeTubeBrowse.onVideoSelected(u.href);
+                        window.FreeTubeBrowse.onVideoSelected(u.href, videoTitle(a));
                     }
                 }, true);
 
@@ -1154,12 +1134,7 @@ class PlaybackBridge(
                     pressY = e.touches[0].clientY;
                     pressTimer = setTimeout(function() {
                         pressed = true;
-                        const card = link.closest(
-                            'ytm-media-item, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-shorts-lockup-view-model'
-                        ) || link;
-                        const head = card.querySelector('h3, h4, [role="heading"]');
-                        const title = ((head && head.innerText) || link.getAttribute('aria-label') || '').trim();
-                        window.FreeTubeBrowse.onLongPress(new URL(link.href, location.origin).href, title);
+                        window.FreeTubeBrowse.onLongPress(new URL(link.href, location.origin).href, videoTitle(link));
                     }, 480);
                 }, { passive: true, capture: true });
                 document.addEventListener('touchmove', function(e) {

@@ -88,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTopTitle: TextView
     private lateinit var search: SearchOverlay
     private lateinit var mini: MiniPlayerController
+    private lateinit var placeholder: PlayerPlaceholder
     private lateinit var rootContainer: FrameLayout
     private lateinit var tilt: OrientationEventListener
     private lateinit var miniProgress: ProgressBar
@@ -223,6 +224,12 @@ class MainActivity : AppCompatActivity() {
         val background = ContextCompat.getColor(this, R.color.bg_dark)
         webView.setBackgroundColor(background)
         browseWebView.setBackgroundColor(background)
+        placeholder = PlayerPlaceholder(findViewById(R.id.playerPlaceholder), webView)
+        // Keep both pages' renderer from being slowed down or killed while the app is in use
+        listOf(webView, browseWebView).forEach {
+            it.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            it.settings.offscreenPreRaster = true
+        }
         setupShell()
         setPlayerState(PlayerState.HIDDEN, animate = false)
 
@@ -445,9 +452,9 @@ class MainActivity : AppCompatActivity() {
         browseWebView.addJavascriptInterface(
             object {
                 @JavascriptInterface
-                fun onVideoSelected(url: String) {
+                fun onVideoSelected(url: String, title: String) {
                     runOnUiThread {
-                        YouTubeUrls.normalize(url)?.let { if (isVideoUrl(it)) playVideo(it) }
+                        YouTubeUrls.normalize(url)?.let { if (isVideoUrl(it)) playVideo(it, title) }
                     }
                 }
 
@@ -811,7 +818,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun playVideo(url: String) {
+    private fun playVideo(url: String, title: String = "") {
         val shorts = YouTubeUrls.isShorts(url)
         if (shorts && shortsLimit.isUsedUp) {
             showShortsLimit()
@@ -828,6 +835,8 @@ class MainActivity : AppCompatActivity() {
         videoWidth = 16
         videoHeight = 9
         playerSpinner.visibility = View.VISIBLE
+        val id = extractVideoId(url)
+        if (!shorts && id != null) placeholder.show(id, title) else placeholder.hide()
         webView.loadUrl(url)
     }
 
@@ -845,6 +854,7 @@ class MainActivity : AppCompatActivity() {
     private fun setPlayerState(state: PlayerState, animate: Boolean = true) {
         val previous = playerState
         playerState = state
+        if (state != PlayerState.EXPANDED) placeholder.hide()
         val navHeight = resources.getDimensionPixelSize(R.dimen.nav_height)
         val docked = state == PlayerState.MINI
 
@@ -1000,7 +1010,10 @@ class MainActivity : AppCompatActivity() {
                     updateMiniPlayerUi(positionMs, durationMs)
                     if (!isInPictureInPictureMode) refreshPlayerBounds()
                     if (changed) updatePipParams()
-                    if (playing) playerSpinner.visibility = View.GONE
+                    if (playing) {
+                        playerSpinner.visibility = View.GONE
+                        placeholder.hide()
+                    }
                     syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
                     if (changed) requestSegments()
                 }
@@ -1391,6 +1404,7 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
             search.close()
+            placeholder.hide()
             fitPip()
         } else {
             fullscreenContainer.scaleX = 1f
@@ -1981,6 +1995,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         search.release()
+        placeholder.release()
         mini.release()
         sponsorBlock.release()
         shortsLimit.stop()

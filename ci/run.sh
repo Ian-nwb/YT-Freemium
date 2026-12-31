@@ -15,28 +15,18 @@ python3 -c "import base64;s=open('ci/seek.js').read().replace('@@B64@@',base64.b
 len(){ adb shell dumpsys media_session | grep -A40 "FreeTubeSession" | grep -iE "duration" | head -2 >> $C; }
 dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-110 | sed "s/^/$1: /" >> $C; }
 C=out/checks.txt
-adb root; sleep 4; adb shell settings put global hide_error_dialogs 1
-mkdir -p /tmp/srv; for i in 1 2 3 4; do ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=$((200*i)) -t $((60+20*i)) -c:v libx264 -b:v 300k -minrate 300k -maxrate 300k -bufsize 600k -x264-params nal-hrd=cbr -pix_fmt yuv420p -c:a aac "/tmp/srv/Clip number $i.mp4"; done; ls -la /tmp/srv
-python3 ci/slow.py >/tmp/srv.log 2>&1 &
-adb shell am start -W -n $P/.MainActivity; sleep 25; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd; shot 00-home
-dl(){ adb shell "am start-foreground-service -n $P/.DownloadService -a com.freetube.app.ACTION_DOWNLOAD --es extra_url 'http://10.0.2.2:8000/$1' --es extra_title '$2' --es extra_format $3 --es extra_quality 720" | tail -1; }
-for i in 1 2 3; do dl "Clip%20number%20$i.mp4" "Clip number $i" mp4; done; dl "Clip%20number%204.mp4" "Clip number 4 (mp3)" mp3
-adb shell am start -n $P/.DownloadsActivity; 
-sleep 8; shot 01-dl; adb shell ps -A -o NAME,ARGS | grep -c "[l]ibpython\|[y]t-dlp" >> $C; sleep 12; shot 02-dl; adb shell ps -A -o ARGS | grep "10.0.2.2" | grep -o "Clip%20number%20." | sort | uniq -c >> $C
-adb shell cmd statusbar expand-notifications; sleep 2; shot 03-notif; adb shell cmd statusbar collapse; sleep 1
-adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null
-XY=$(python3 -c "
-import re;s=open('/tmp/u.xml').read();m=re.findall(r'content-desc=\"Cancel download\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s);a,b,c,d=map(int,m[1]);print((a+c)//2,(b+d)//2)"); echo "cancel second at $XY" >> $C
-adb shell input tap $XY; sleep 4; shot 04-cancelled; sleep 45; shot 05-later; dl "missing.mp4" "Missing file" mp4; sleep 40; shot 06-failed
-adb shell ls -la /sdcard/Download/FreeTube >> $C
-adb shell input keyevent 4; sleep 1
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 14; node ci/cdp.mjs 9222 watch ci/rules2.js > out/rules.txt
-js watch "(()=>{const h=document.querySelector('.related-items-container');const d=document.createElement('div');d.id='fk';d.style.cssText='position:sticky;top:calc(48px + 56.25vw);height:48px;background:#0a0;color:#fff;z-index:3';d.textContent='All  Related  For you';h.prepend(d);return 1})()"
-adb shell input swipe 540 1900 540 700 300; sleep 3; js watch "'chips top='+document.querySelector('#fk').getBoundingClientRect().top+' player='+document.querySelector('#player-container-id').getBoundingClientRect().bottom+' scroll='+scrollY" >> $C; shot 07-chips
-adb shell input swipe 540 700 540 1900 200; adb shell input swipe 540 900 540 1900 200; sleep 3
-adb shell input swipe 540 600 540 200 250; sleep 5; shot 08-swipe-up; js watch "'after swipe up fs='+!!document.fullscreenElement+' '+innerWidth+'x'+innerHeight" >> $C
-adb shell input swipe 1200 300 1200 850 250; sleep 5; shot 09-swipe-down; js watch "'after swipe down fs='+!!document.fullscreenElement+' '+innerWidth+'x'+innerHeight" >> $C
-js watch "scrollTo(0,0);1"; sleep 1; adb shell input swipe 540 800 540 1300 250; sleep 3; shot 10-title-pull
+adb shell settings put global hide_error_dialogs 1
+adb shell am start -W -n $P/.MainActivity >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
+view "https://www.youtube.com/results?search_query=lofi"; sleep 13
+(for i in 0 1 2 3 4 5 6; do adb exec-out screencap -p > out/1$i-open.png; done) & sleep 0.6; adb shell input tap 540 700; wait %1 2>/dev/null; sleep 8
+js watch "(()=>{const n=performance.getEntriesByType('navigation')[0];return 'page load: response '+Math.round(n.responseEnd)+' dcl '+Math.round(n.domContentLoadedEventEnd)+' load '+Math.round(n.loadEventEnd)})()" >> $C
+node ci/cdp.mjs 9222 watch ci/spa.js >> $C; js watch "'survived without reload: '+(window.__mark===1)+' '+location.href" >> $C
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
+js watch "(()=>{const h=document.querySelector('.related-items-container');const d=document.createElement('ytm-related-chip-cloud-renderer');const e=document.createElement('ytm-engagement-panel');document.body.append(e);h.prepend(d);const r='chip rest top='+getComputedStyle(d).top+' (video '+innerWidth*9/16+' + 48) panel top='+getComputedStyle(e).top+' '+getComputedStyle(e).position;e.remove();d.remove();return r})()" >> $C
+node ci/cdp.mjs 9222 watch ci/fake.js >> $C; sleep 1
+adb shell input swipe 540 600 540 200 250; sleep 5; shot 20-swipe-up; js watch "'after swipe up fs='+!!document.fullscreenElement+' '+innerWidth+'x'+innerHeight" >> $C
+adb shell input swipe 1200 300 1200 900 250; sleep 5; shot 21-swipe-down; js watch "'after swipe down fs='+!!document.fullscreenElement+' '+innerWidth+'x'+innerHeight" >> $C
+adb shell input swipe 540 850 540 1350 250; sleep 3; shot 22-title-pull
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
