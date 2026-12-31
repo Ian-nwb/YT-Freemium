@@ -874,7 +874,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Loads the player's page ahead of the first video, once the feed is done loading. */
     private fun warmUpPlayer() {
-        if (playerWarm || playerState != PlayerState.HIDDEN || webView.url != null) return
+        val empty = webView.url == null || webView.url == BLANK
+        if (playerWarm || playerState != PlayerState.HIDDEN || !empty) return
         webView.loadUrl(WARM_URL)
     }
 
@@ -885,7 +886,8 @@ class MainActivity : AppCompatActivity() {
         } else {
             playerWarm = false
             webView.evaluateJavascript("window.__ftPause && window.__ftPause();", null)
-            webView.loadUrl("about:blank")
+            webView.loadUrl(BLANK)
+            uiHandler.postDelayed({ warmUpPlayer() }, 2500)
         }
         webView.keepActive = false
         isPlaying = false

@@ -89,7 +89,7 @@ class BackgroundWebView @JvmOverloads constructor(
                     startY = event.y
                     startedOnVideo = startY <= playerBottomPx
                     trackingPull = startedOnVideo ||
-                        (scrollY == 0 && startY <= playerBottomPx + titleHeightPx)
+                        (scrollY < 24f * density && startY <= playerBottomPx + titleHeightPx)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (trackingPull && !pullTriggered) {

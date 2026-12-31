@@ -26,13 +26,13 @@ sleep 4; TT watch "first video settled"
 adb shell input keyevent 4; sleep 2; adb shell input tap 540 1300; sleep 4; TT watch "second video"; shot 06-second
 adb shell input keyevent 4; sleep 2; adb shell input tap 1000 1945; sleep 2; shot 07-closed; TT watch "after close"
 adb shell input tap 540 1300; sleep 3; TT watch "reopened same"; shot 08-reopened
-adb shell input keyevent 4; sleep 2; adb shell input tap 405 2269; sleep 8; shot 09-shorts; adb shell input tap 135 2269; sleep 5; node ci/cdp.mjs 9222 list >> $C
+adb shell input keyevent 4; sleep 2; adb shell input tap 405 2269; sleep 8; shot 09-shorts; adb shell input tap 135 2269; sleep 9; node ci/cdp.mjs 9222 list >> $C
 view "https://youtu.be/aqz-KE-bpKQ"; sleep 12; TT watch "after shorts"
 node ci/cdp.mjs 9222 watch ci/fake.js >/dev/null; sleep 1
 adb shell input swipe 540 600 540 200 250; sleep 5; js watch "'swipe up fs='+!!document.fullscreenElement" >> $C
 adb shell input swipe 1200 300 1200 900 250; sleep 5; js watch "'swipe down fs='+!!document.fullscreenElement+' scroll='+scrollY+' body='+document.body.className+' rect='+__ftPlayerRect()+' cls='+document.querySelector('#movie_player').className.slice(0,200)" >> $C
 adb shell input swipe 540 850 540 1450 300; sleep 3; shot 10-title-pull
-view "https://www.youtube.com/@MrBeast/posts"; sleep 12; node ci/cdp.mjs 9222 MrBeast ci/posts.js >> $C; js MrBeast "window.__ftBrowseConfig(false,true,true);1"; node ci/cdp.mjs 9222 MrBeast ci/posts.js >> $C; js MrBeast "const h=location.pathname;history.replaceState({},'','/feed/x');window.__ftBrowseConfig(false,true,true);1"; node ci/cdp.mjs 9222 feed/x ci/posts.js >> $C; shot 11-posts
+view "https://www.youtube.com/@MrBeast/posts"; sleep 12; node ci/cdp.mjs 9222 MrBeast ci/posts.js >> $C; node ci/cdp.mjs 9222 MrBeast -e "(()=>{const vis=()=>[...document.querySelectorAll('ytm-backstage-post-renderer')].filter(e=>e.offsetHeight>0).length;const o=location.pathname;__ftBrowseConfig(false,true,true);const own=vis();history.replaceState({},'','/feed/x');__ftBrowseConfig(false,true,true);const feed=vis();history.replaceState({},'',o);return 'hide posts: own tab visible='+own+' elsewhere visible='+feed})()" >> $C; shot 11-posts
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
