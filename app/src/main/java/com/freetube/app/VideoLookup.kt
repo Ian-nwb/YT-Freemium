@@ -83,7 +83,7 @@ object VideoLookup {
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--no-warnings")
-            addOption("--socket-timeout", "20")
+            DownloadService.dontLinger(this, slowWay = way == DownloadService.FULL_ARGS)
             addOption("--extractor-args", way)
         }
         return try {

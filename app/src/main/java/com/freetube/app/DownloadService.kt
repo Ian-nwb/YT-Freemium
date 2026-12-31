@@ -77,6 +77,15 @@ class DownloadService : Service() {
         /** Also leaves out the video's web page, which takes longer to load than the answer itself. */
         const val QUICK_ARGS = "$FAST_ARGS;player_skip=webpage,initial_data"
 
+        /**
+         * On its own, yt-dlp asks YouTube four times with long waits before it gives up. With another
+         * way still to try, moving on is quicker.
+         */
+        fun dontLinger(request: YoutubeDLRequest, slowWay: Boolean) {
+            request.addOption("--socket-timeout", if (slowWay) "20" else "8")
+            request.addOption("--extractor-retries", if (slowWay) "2" else "0")
+        }
+
         /** Set while the service runs, so opening the app doesn't start what is already going on. */
         @Volatile
         private var running = false
@@ -284,7 +293,7 @@ class DownloadService : Service() {
             addOption("--abort-on-unavailable-fragments")
             addOption("--retries", "5")
             addOption("--fragment-retries", "3")
-            addOption("--socket-timeout", "20")
+            dontLinger(this, slowWay = route == Route.FULL)
             addOption("--newline")
             addOption("--progress")
             addOption("--no-warnings")

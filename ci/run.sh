@@ -39,7 +39,7 @@ X
 adb push /tmp/full.py /data/local/tmp/full.py; adb push /tmp/b.sh /data/local/tmp/b.sh; adb shell sh /data/local/tmp/b.sh 2>&1 | cut -c1-200 >> $C
 say "D cancel"; real mp3; sleep 2; adb shell am startservice -n $P/.DownloadService -a $P.ACTION_CANCEL_DOWNLOAD >/dev/null; sleep 4
 adb shell "ps -A -o PID,RSS,ARGS | grep -E 'libpython|libffmpeg' | grep -v grep | cut -c1-90" >> $C
-adb logcat -d | grep -E " MARK |EngineRunner|DownloadEngine|FreeTubeApp|DownloadService: |VideoLookup|FATAL" | grep -vE "	at |ActivityManager|contention" | cut -c1-230 >> $C
+adb logcat -d | grep -E " MARK |EngineRunner|DownloadEngine|FreeTubeApp|DownloadService: |VideoLookup|FATAL" | grep -vE "	at |ActivityManager|contention" | grep -v "W DownloadService: $" | cut -c1-215 >> $C
 adb shell "ls -la '/sdcard/Music/YT Freemium' '/sdcard/Movies/YT Freemium'" >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob
