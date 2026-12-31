@@ -135,6 +135,7 @@ class MainActivity : AppCompatActivity() {
     private var suppressPip = false
     private var lastPositionMs = 0L
     private var shownDark = true
+    private var themeChecked = false
     private var playerWarm = false
     private var lastOpenedId: String? = null
     private var miniOnLeft = false
@@ -527,6 +528,7 @@ class MainActivity : AppCompatActivity() {
                 updateBrowseNotice()
                 injectBrowseScripts()
                 updateTopBar()
+                matchPageTheme()
                 uiHandler.postDelayed({ warmUpPlayer() }, 2500)
             }
 
@@ -598,6 +600,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     // region Native shell
+
+    /** Right after a theme change YouTube can still answer with the old colors once. */
+    private fun matchPageTheme() {
+        if (themeChecked || !YouTubeUrls.isYouTubeHost(browseWebView.url?.let { Uri.parse(it).host })) return
+        themeChecked = true
+        browseWebView.evaluateJavascript(
+            "(function(){var c=getComputedStyle(document.body).backgroundColor.match(/[0-9.]+/g);" +
+                "if(!c||c[3]==='0')c=getComputedStyle(document.documentElement).backgroundColor.match(/[0-9.]+/g);" +
+                "if(!c||c[3]==='0')return 'none';return (+c[0])+(+c[1])+(+c[2])<380?'dark':'light';})()"
+        ) { shown ->
+            val wanted = if (shownDark) "\"dark\"" else "\"light\""
+            if (shown != "\"none\"" && shown != wanted) browseWebView.reload()
+        }
+    }
 
     /** Colors are fixed when a screen is built, so a new theme rebuilds it and returns to the same spot. */
     private fun applyThemeNow() {
