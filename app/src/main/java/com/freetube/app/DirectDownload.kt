@@ -276,8 +276,9 @@ object DirectDownload {
             var got = 0L
             try {
                 val conn = URL("${target.stream.url}&range=$from-${from + length - 1}").openConnection() as HttpURLConnection
-                conn.connectTimeout = 8_000
-                conn.readTimeout = 10_000
+                // No data at all for this long means a dead connection; a new one is quicker than waiting
+                conn.connectTimeout = 5_000
+                conn.readTimeout = 5_000
                 conn.setRequestProperty("Accept-Encoding", "identity")
                 val code = conn.responseCode
                 if (code == 403 || code == 410) {
