@@ -124,6 +124,7 @@ class DownloadsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_downloads)
+        AppTheme.styleSystemBars(this)
         positions = PlaybackPositions(this)
 
         header = findViewById(R.id.downloadsHeader)
@@ -259,6 +260,7 @@ class DownloadsActivity : AppCompatActivity() {
         val player = controller
         val current = player?.currentMediaItem
         val isVideo = current?.mediaMetadata?.mediaType == MediaMetadata.MEDIA_TYPE_VIDEO
+        playerView.keepScreenOn = isVideo && player?.isPlaying == true
         videoContainer.visibility = if (current != null && isVideo) View.VISIBLE else View.GONE
         audioBar.visibility = if (current != null && !isVideo) View.VISIBLE else View.GONE
         if (current == null && fullscreen) setFullscreen(false)

@@ -30,6 +30,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.View
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -132,6 +133,10 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = Tab.HOME
     private var browseFailed = false
     private var suppressPip = false
+    private var lastPositionMs = 0L
+    private var shownDark = true
+    private var themeChecked = false
+    private var videoAfterTheme: String? = null
     private var playerWarm = false
     private var lastOpenedId: String? = null
     private var miniOnLeft = false
@@ -181,6 +186,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        shownDark = AppTheme.isDark(resources.configuration)
+        AppTheme.styleSystemBars(this)
+        useFullRefreshRate()
 
         audioManager = getSystemService(AudioManager::class.java)
         powerManager = getSystemService(PowerManager::class.java)
@@ -225,7 +233,7 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         setupBackNavigation()
         registerServiceListeners()
-        val background = ContextCompat.getColor(this, R.color.bg_dark)
+        val background = ContextCompat.getColor(this, R.color.bg)
         webView.setBackgroundColor(background)
         browseWebView.setBackgroundColor(background)
         placeholder = PlayerPlaceholder(findViewById(R.id.playerPlaceholder), webView) {
@@ -242,11 +250,14 @@ class MainActivity : AppCompatActivity() {
         val startTab = if (startPage == START_SUBS) Tab.SUBS else Tab.HOME
         currentTab = startTab
         updateNavUi()
-        browseWebView.loadUrl(startTab.url)
+        val restore = afterThemeChange
+        afterThemeChange = null
+        browseWebView.loadUrl(restore?.browseUrl ?: startTab.url)
 
         val incomingUrl = extractIncomingUrl(intent)
         when {
             // A recreated activity keeps its old intent; don't replay it
+            restore?.playerUrl != null -> videoAfterTheme = restore.playerUrl
             savedInstanceState != null -> Unit
             incomingUrl != null -> openUrl(incomingUrl)
             startPage == START_DOWNLOADS -> openDownloads()
@@ -518,6 +529,7 @@ class MainActivity : AppCompatActivity() {
                 updateBrowseNotice()
                 injectBrowseScripts()
                 updateTopBar()
+                matchPageTheme()
                 uiHandler.postDelayed({ warmUpPlayer() }, 2500)
             }
 
@@ -590,6 +602,58 @@ class MainActivity : AppCompatActivity() {
 
     // region Native shell
 
+    /** Right after a theme change YouTube can still answer with the old colors once. */
+    private fun matchPageTheme() {
+        if (themeChecked || !YouTubeUrls.isYouTubeHost(browseWebView.url?.let { Uri.parse(it).host })) {
+            resumeAfterTheme()
+            return
+        }
+        themeChecked = true
+        browseWebView.evaluateJavascript(
+            "(function(){var c=getComputedStyle(document.body).backgroundColor.match(/[0-9.]+/g);" +
+                "if(!c||c[3]==='0')c=getComputedStyle(document.documentElement).backgroundColor.match(/[0-9.]+/g);" +
+                "if(!c||c[3]==='0')return 'none';return (+c[0])+(+c[1])+(+c[2])<380?'dark':'light';})()"
+        ) { shown ->
+            val wanted = if (shownDark) "\"dark\"" else "\"light\""
+            if (shown != "\"none\"" && shown != wanted) browseWebView.reload() else resumeAfterTheme()
+        }
+    }
+
+    /** The video comes back only once the colors are settled, so its page gets the right ones too. */
+    private fun resumeAfterTheme() {
+        val url = videoAfterTheme ?: return
+        videoAfterTheme = null
+        if (playerState == PlayerState.HIDDEN) playVideo(url)
+    }
+
+    /** Colors are fixed when a screen is built, so a new theme rebuilds it and returns to the same spot. */
+    private fun applyThemeNow() {
+        if (AppTheme.isDark(resources.configuration) == shownDark || isFinishing) return
+        val watching = playerState != PlayerState.HIDDEN && currentUrl.isNotEmpty()
+        afterThemeChange = ThemeRestore(
+            browseUrl = browseWebView.url?.takeIf { YouTubeUrls.isYouTubeHost(Uri.parse(it).host) },
+            playerUrl = if (!watching) null else {
+                Uri.parse(currentUrl).buildUpon()
+                    .apply { if (!YouTubeUrls.isShorts(currentUrl)) appendQueryParameter("t", "${lastPositionMs / 1000}s") }
+                    .build().toString()
+            }
+        )
+        recreate()
+    }
+
+    /** Many phones hold apps at 60 Hz unless they ask for more. */
+    private fun useFullRefreshRate() {
+        @Suppress("DEPRECATION")
+        val screen = windowManager.defaultDisplay ?: return
+        val now = screen.mode
+        val best = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        if (best.refreshRate > now.refreshRate + 1f) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        }
+    }
+
     private fun setupShell() {
         search = SearchOverlay(this, findViewById(R.id.searchOverlay)) { query ->
             val link = YouTubeUrls.normalize(query)
@@ -597,7 +661,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         browseRefresh.setColorSchemeResources(R.color.text_primary)
-        browseRefresh.setProgressBackgroundColorSchemeResource(R.color.surface_elevated)
+        browseRefresh.setProgressBackgroundColorSchemeResource(R.color.surface_raised)
         browseRefresh.setOnRefreshListener { browseWebView.reload() }
 
         findViewById<View>(R.id.navHome).setOnClickListener { selectTab(Tab.HOME) }
@@ -737,8 +801,28 @@ class MainActivity : AppCompatActivity() {
     // region Player surface
 
     private fun setupMiniPlayer() {
-        webView.onPullDownToMiniPlayer = {
-            if (playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
+        webView.pullListener = object : BackgroundWebView.PullListener {
+            override fun onPullStart() {
+                placeholder.hide()
+                fabDownload.hide()
+                tvModeBadge.visibility = View.GONE
+                // The feed shows through behind the shrinking player
+                browseWebView.onResume()
+                mini.pullStart()
+            }
+
+            override fun onPull(distancePx: Float) = mini.pull(distancePx)
+
+            override fun onPullEnd(distancePx: Float, velocityPxPerSecond: Float, cancelled: Boolean) {
+                if (!cancelled && mini.shouldDock(velocityPxPerSecond)) {
+                    setPlayerState(PlayerState.MINI)
+                } else {
+                    mini.pullCancel {
+                        if (playerState == PlayerState.EXPANDED) browseWebView.onPause()
+                        updateFloatingControlsVisibility()
+                    }
+                }
+            }
         }
         webView.onSwipeUpToFullscreen = {
             if (playerState == PlayerState.EXPANDED && customView == null) {
@@ -829,6 +913,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playVideo(url: String, title: String = "") {
+        webView.pageCovered = false
         val shorts = YouTubeUrls.isShorts(url)
         if (shorts && shortsLimit.isUsedUp) {
             showShortsLimit()
@@ -836,6 +921,7 @@ class MainActivity : AppCompatActivity() {
         }
         val sameVideo = !shorts && playerState != PlayerState.HIDDEN &&
             extractVideoId(url) != null && extractVideoId(url) == extractVideoId(currentUrl)
+        val opening = playerState == PlayerState.HIDDEN
         setPlayerState(if (shorts) PlayerState.SHORTS else PlayerState.EXPANDED)
         if (sameVideo) return
 
@@ -846,7 +932,7 @@ class MainActivity : AppCompatActivity() {
         videoHeight = 9
         playerSpinner.visibility = View.VISIBLE
         val id = extractVideoId(url)
-        if (!shorts && id != null) placeholder.show(id, title) else placeholder.hide()
+        if (!shorts && id != null) placeholder.show(id, title, slideUp = opening) else placeholder.hide()
         if (shorts || id == null || !playerWarm) {
             webView.loadUrl(url)
         } else {
@@ -897,6 +983,7 @@ class MainActivity : AppCompatActivity() {
         playerSpinner.visibility = View.GONE
         PlaybackService.release()
         setPlayerState(PlayerState.HIDDEN)
+        applyThemeNow()
     }
 
     private fun setPlayerState(state: PlayerState, animate: Boolean = true) {
@@ -925,7 +1012,12 @@ class MainActivity : AppCompatActivity() {
             webView.resumeTimers()
             webView.evaluateJavascript("window.__ftResetPullTouch && window.__ftResetPullTouch();", null)
             updateMiniPlayerUi()
-            refreshPlayerBounds { if (playerState == PlayerState.MINI) mini.show(animate) }
+            // The position is already known; asking the page again would delay the animation
+            if (mini.videoRegion.isEmpty) {
+                refreshPlayerBounds { if (playerState == PlayerState.MINI) mini.show(animate) }
+            } else {
+                mini.show(animate)
+            }
         } else {
             mini.hide(animate && previous == PlayerState.MINI && state == PlayerState.EXPANDED)
         }
@@ -933,6 +1025,7 @@ class MainActivity : AppCompatActivity() {
         updateNavUi()
         updateFloatingControlsVisibility()
         updatePipParams()
+        updateKeepScreenOn()
     }
 
     /** Asks the page where the video is. Everything that moves the player relies on this. */
@@ -999,7 +1092,7 @@ class MainActivity : AppCompatActivity() {
             !isTouchLocked
 
         if (fs || isInPictureInPictureMode || isTouchLocked) {
-            fabDownload.visibility = View.GONE
+            fabDownload.hide()
             tvModeBadge.visibility = View.GONE
         } else {
             // Shorts keeps its like/comment buttons bottom-right, so the button moves up there
@@ -1017,7 +1110,7 @@ class MainActivity : AppCompatActivity() {
                 topMargin = dpToPx(8)
                 bottomMargin = dpToPx(margin)
             }
-            fabDownload.visibility = View.VISIBLE
+            fabDownload.show()
             updateModeBadge()
         }
 
@@ -1055,12 +1148,16 @@ class MainActivity : AppCompatActivity() {
                     webView.keepActive = playing
                     currentTitle = title
                     currentUrl = url
+                    lastPositionMs = positionMs
                     updateMiniPlayerUi(positionMs, durationMs)
                     if (!isInPictureInPictureMode) refreshPlayerBounds()
-                    if (changed) updatePipParams()
+                    if (changed) {
+                        updatePipParams()
+                        updateKeepScreenOn()
+                    }
                     if (playing) {
                         playerSpinner.visibility = View.GONE
-                        placeholder.hide()
+                        placeholder.fadeOut()
                     }
                     syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
                     if (changed) requestSegments()
@@ -1122,7 +1219,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (!isInPictureInPictureMode) Toast.makeText(this, "Skipped $what", Toast.LENGTH_SHORT).show()
                 }
-            }
+            },
+            onCovered = { covered -> webView.pageCovered = covered }
         )
         webView.addJavascriptInterface(bridge, PlaybackBridge.BRIDGE_NAME)
 
@@ -1252,6 +1350,8 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (isInPictureInPictureMode) return
+        // The phone switched between day and night. A playing video is left alone until it is closed.
+        if (AppTheme.isDark(newConfig) != shownDark && !isPlaying) applyThemeNow()
         val landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (landscape && playerState == PlayerState.EXPANDED && customView == null) {
             enterFullscreenByRotation()
@@ -1373,6 +1473,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyConfigToWebView() {
+        updateKeepScreenOn()
         val js = "window.__ftApplyConfig && window.__ftApplyConfig(" +
             "'${activeMode()}', '${activeQuality()}', $loopEnabled, $playbackSpeed, " +
             "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, " +
@@ -1404,6 +1505,13 @@ class MainActivity : AppCompatActivity() {
             tvModeBadge.text = parts.joinToString(" • ")
             tvModeBadge.visibility = View.VISIBLE
         }
+    }
+
+    /** Like YouTube: the screen never times out during a video, but may once it is paused or audio only. */
+    private fun updateKeepScreenOn() {
+        val watching = isPlaying && playerState != PlayerState.HIDDEN && activeMode() != MODE_AUDIO_ONLY
+        if (watching) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun canAutoPip(): Boolean =
@@ -1866,6 +1974,27 @@ class MainActivity : AppCompatActivity() {
             }, 150)
         }
 
+        // Theme
+        view.findViewById<ChipGroup>(R.id.chipGroupTheme).apply {
+            check(
+                when (AppTheme.current(context)) {
+                    AppTheme.LIGHT -> R.id.chipThemeLight
+                    AppTheme.SYSTEM -> R.id.chipThemeSystem
+                    else -> R.id.chipThemeDark
+                }
+            )
+            setOnCheckedStateChangeListener { _, ids ->
+                val theme = when (ids.firstOrNull() ?: return@setOnCheckedStateChangeListener) {
+                    R.id.chipThemeLight -> AppTheme.LIGHT
+                    R.id.chipThemeSystem -> AppTheme.SYSTEM
+                    else -> AppTheme.DARK
+                }
+                dialog.dismiss()
+                AppTheme.set(this@MainActivity, theme)
+                uiHandler.post { applyThemeNow() }
+            }
+        }
+
         // 7. Custom Start Page
         chipGroupStartPage.check(
             when (startPage) {
@@ -2078,7 +2207,11 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private class ThemeRestore(val browseUrl: String?, val playerUrl: String?)
+
     companion object {
+        private var afterThemeChange: ThemeRestore? = null
+
         private const val SHORTS_URL = "https://m.youtube.com/shorts"
         private const val SIGN_IN_URL =
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=" +

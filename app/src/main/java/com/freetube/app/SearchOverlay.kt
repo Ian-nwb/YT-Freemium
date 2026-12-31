@@ -37,7 +37,8 @@ class SearchOverlay(
     private val adapter = RowAdapter()
     private val fetch = Runnable { fetchSuggestions(field.text.toString().trim()) }
 
-    val isOpen: Boolean get() = root.visibility == View.VISIBLE
+    private var opened = false
+    val isOpen: Boolean get() = opened
 
     init {
         root.findViewById<RecyclerView>(R.id.recyclerSuggest).apply {
@@ -63,7 +64,11 @@ class SearchOverlay(
     }
 
     fun open(query: String) {
+        opened = true
+        root.animate().cancel()
+        root.alpha = 0f
         root.visibility = View.VISIBLE
+        root.animate().alpha(1f).setDuration(140).start()
         field.setText(query)
         field.setSelection(field.text.length)
         if (query.isBlank()) showHistory()
@@ -76,7 +81,8 @@ class SearchOverlay(
         main.removeCallbacks(fetch)
         keyboard().hideSoftInputFromWindow(field.windowToken, 0)
         field.clearFocus()
-        root.visibility = View.GONE
+        root.animate().alpha(0f).setDuration(120).withEndAction { root.visibility = View.GONE }.start()
+        opened = false
     }
 
     fun release() {

@@ -13,6 +13,7 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 - **Long-Press to Download:** Hold a video in the feed to play, download or share it.
 - **Daily Shorts Limit:** 15, 30 or 60 minutes a day.
 - **Downloads Page:** Up to 3 downloads at once, each with its own percentage, time left, cancel and retry.
+- **Light, Dark or System Theme:** Applies to the app and to YouTube's pages.
 - **Rotation:** Turn the phone sideways for fullscreen and upright to leave it, like the YouTube app.
 - **No Preview Autoplay:** Stops videos from playing by themselves in the feed (toggle in the floating button).
 - **Background & Screen-Off Playback:** Keeps audio playing when switching apps or locking the screen via a foreground media service.

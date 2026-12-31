@@ -1,8 +1,14 @@
 <resources>
-    <color name="bg_dark">#0F0F0F</color>
-    <color name="surface_dark">#1C1C1E</color>
-    <color name="surface_elevated">#27272A</color>
-    <color name="text_primary">#F5F5F5</color>
-    <color name="text_secondary">#A1A1AA</color>
+    <color name="bg">#FFFFFF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_raised">#F2F2F2</color>
+    <color name="text_primary">#0F0F0F</color>
+    <color name="text_secondary">#606060</color>
+    <color name="outline">#D4D4D4</color>
+    <color name="track">#1F000000</color>
+
+    <!-- The same in both themes: these sit on video, on dark pills or on crimson -->
+    <color name="on_dark">#F5F5F5</color>
     <color name="accent_crimson">#B80F2E</color>
+    <color name="icon_background">#0F0F0F</color>
 </resources>

@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.webkit.WebView
 import android.widget.ImageView
 import android.widget.TextView
@@ -29,7 +30,8 @@ class PlayerPlaceholder(
 
     val isShown: Boolean get() = root.visibility == View.VISIBLE
 
-    fun show(id: String, videoTitle: String) {
+    /** [slideUp] plays YouTube's opening motion; the page stays unseen until it has finished. */
+    fun show(id: String, videoTitle: String, slideUp: Boolean) {
         main.removeCallbacksAndMessages(null)
         videoId = id
         val width = (root.parent as View).width
@@ -38,6 +40,17 @@ class PlayerPlaceholder(
         title.text = videoTitle
         below.visibility = View.VISIBLE
         root.visibility = View.VISIBLE
+        root.animate().cancel()
+        root.alpha = 1f
+        root.translationY = 0f
+        if (slideUp) {
+            player.alpha = 0f
+            root.translationY = (root.parent as View).height * 0.9f
+            root.animate().translationY(0f).setDuration(260)
+                .setInterpolator(DecelerateInterpolator(2f))
+                .withEndAction { player.alpha = 1f }
+                .start()
+        }
         executor.execute {
             val bytes = Thumbnails.fetch(id) ?: return@execute
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
@@ -54,7 +67,7 @@ class PlayerPlaceholder(
                         // long: YouTube may be waiting for a tap on its own play button.
                         below.visibility = View.GONE
                         main.postDelayed({
-                            hide()
+                            fadeOut()
                             onReady()
                         }, 2500)
                     } else {
@@ -65,10 +78,25 @@ class PlayerPlaceholder(
         }, 120)
     }
 
+    /** The page shows through softly instead of popping in. */
+    fun fadeOut() {
+        if (!isShown) return
+        videoId = null
+        main.removeCallbacksAndMessages(null)
+        player.alpha = 1f
+        root.animate().cancel()
+        root.translationY = 0f
+        root.animate().alpha(0f).setDuration(180).withEndAction { hide() }.start()
+    }
+
     fun hide() {
         videoId = null
         main.removeCallbacksAndMessages(null)
+        root.animate().cancel()
         root.visibility = View.GONE
+        root.alpha = 1f
+        root.translationY = 0f
+        player.alpha = 1f
         image.setImageDrawable(null)
     }
 

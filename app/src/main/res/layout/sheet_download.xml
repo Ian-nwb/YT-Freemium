@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/surface_dark">
+    android:background="@color/surface">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -18,7 +18,7 @@
             android:layout_height="4dp"
             android:layout_gravity="center_horizontal"
             android:layout_marginBottom="14dp"
-            android:background="@color/surface_elevated" />
+            android:background="@color/surface_raised" />
 
         <!-- Download Section -->
         <LinearLayout
@@ -32,7 +32,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
                 android:layout_marginBottom="12dp"
-                android:background="@color/surface_elevated" />
+                android:background="@color/surface_raised" />
 
             <TextView
                 android:id="@+id/tvSheetTitle"
@@ -69,7 +69,7 @@
                     android:layout_weight="1"
                     android:text="MP3 Audio"
                     android:textColor="@color/text_primary"
-                    app:backgroundTint="@color/surface_elevated"
+                    app:backgroundTint="@color/surface_raised"
                     app:cornerRadius="12dp"
                     app:icon="@drawable/ic_music"
                     app:iconTint="@color/text_primary" />
@@ -82,11 +82,11 @@
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:text="MP4 Video"
-                    android:textColor="@color/text_primary"
+                    android:textColor="@color/on_dark"
                     app:backgroundTint="@color/accent_crimson"
                     app:cornerRadius="12dp"
                     app:icon="@drawable/ic_video"
-                    app:iconTint="@color/text_primary" />
+                    app:iconTint="@color/on_dark" />
             </LinearLayout>
 
             <LinearLayout
@@ -748,6 +748,45 @@
             </com.google.android.material.chip.ChipGroup>
         </HorizontalScrollView>
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Theme"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGroupTheme"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipThemeDark"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Dark" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipThemeLight"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Light" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipThemeSystem"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Same as phone" />
+        </com.google.android.material.chip.ChipGroup>
+
         <!-- Custom Start Page -->
         <TextView
             android:layout_width="match_parent"
@@ -808,7 +847,7 @@
             android:layout_height="1dp"
             android:layout_marginTop="12dp"
             android:layout_marginBottom="12dp"
-            android:background="@color/surface_elevated" />
+            android:background="@color/surface_raised" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnOpenLibrary"
@@ -817,7 +856,7 @@
             android:layout_height="44dp"
             android:text="Downloads Library (Offline)"
             android:textColor="@color/text_primary"
-            app:backgroundTint="@color/surface_elevated"
+            app:backgroundTint="@color/surface_raised"
             app:cornerRadius="12dp"
             app:icon="@drawable/ic_folder"
             app:iconTint="@color/text_primary" />

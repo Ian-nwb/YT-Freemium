@@ -23,7 +23,8 @@ class PlaybackBridge(
     private val onVideoSize: (width: Int, height: Int) -> Unit,
     private val onOpenBrowse: (url: String) -> Unit,
     private val canAutoResume: () -> Boolean,
-    private val onSegmentSkipped: (category: String) -> Unit
+    private val onSegmentSkipped: (category: String) -> Unit,
+    private val onCovered: (covered: Boolean) -> Unit
 ) {
 
     @JavascriptInterface
@@ -70,6 +71,11 @@ class PlaybackBridge(
     }
 
     @JavascriptInterface
+    fun notifyCovered(covered: Boolean) {
+        onCovered(covered)
+    }
+
+    @JavascriptInterface
     fun notifySkipped(category: String) {
         onSegmentSkipped(category)
     }
@@ -92,6 +98,7 @@ class PlaybackBridge(
         private const val SHELL_CSS_JS =
             "'ytm-mobile-topbar-renderer, .mobile-topbar-header-background, ytm-pivot-bar-renderer" +
                 "{ display: none !important; }\\n" +
+                "ytm-cinematic-container-renderer, #player-cinematics-container { display: none !important; }\\n" +
                 "ytm-app { padding-top: 0 !important; padding-bottom: 0 !important; }\\n" +
                 ".rich-grid-sticky-header ytm-feed-filter-chip-bar-renderer:not(.filter-chip-bar-out) { top: 0 !important; }\\n" +
                 "@media (orientation: portrait) { ytm-engagement-panel { top: 56.25vw !important; } }\\n" +
@@ -917,12 +924,15 @@ class PlaybackBridge(
 
                 let tickCount = 0;
                 setInterval(function() {
+                    // The kept page of a closed player has nothing to do
+                    if (window.__ftClosed) return;
                     attachVideoListeners();
                     applySettingsToVideo();
                     applyAudioFx();
                     tryAutoSkipAd();
                     preventIdlePause();
                     syncFullscreen();
+                    syncCovered();
                     tickCount++;
                     if (location.href !== lastUrl || document.title !== lastTitle) {
                         lastUrl = location.href;
@@ -968,6 +978,37 @@ class PlaybackBridge(
                     setTimeout(function() { layer.remove(); }, 1500);
                     return true;
                 };
+
+                // Panels and menus that lie over the watch page and slide shut themselves
+                const COVERS = 'ytm-engagement-panel, bottom-sheet-container, panel-container,' +
+                    ' [role="dialog"]:not(.error-screen-interstitial)';
+                window.__ftCovered = function(x, y) {
+                    const el = document.elementFromPoint(x * innerWidth, y * innerWidth);
+                    return Boolean(el && el.closest && el.closest(COVERS));
+                };
+                let lastCovered = false;
+                function syncCovered() {
+                    const covered = Array.from(document.querySelectorAll(COVERS)).some(function(el) {
+                        const b = el.getBoundingClientRect();
+                        const left = Math.max(b.left, 0);
+                        const right = Math.min(b.right, innerWidth);
+                        const top = Math.max(b.top, 0);
+                        const bottom = Math.min(b.bottom, innerHeight);
+                        if (right - left < 80 || bottom - top < 80) return false;
+                        // Closed menus keep their size, so check that one is really on top
+                        return window.__ftCovered(
+                            (left + right) / 2 / innerWidth, (top + bottom) / 2 / innerWidth
+                        );
+                    });
+                    if (covered === lastCovered) return;
+                    lastCovered = covered;
+                    if (window.$BRIDGE_NAME) window.$BRIDGE_NAME.notifyCovered(covered);
+                }
+                ['click', 'touchend'].forEach(function(evt) {
+                    origDocAdd.call(document, evt, function() {
+                        [60, 350, 700].forEach(function(ms) { setTimeout(syncCovered, ms); });
+                    }, { passive: true, capture: true });
+                });
 
                 // Where the video sits on the page, in CSS px: "top,height,viewportWidth"
                 window.__ftPlayerRect = function() {

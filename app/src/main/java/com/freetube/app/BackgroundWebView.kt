@@ -3,6 +3,7 @@ package com.freetube.app
 import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.webkit.WebView
 import kotlin.math.abs
@@ -23,7 +24,19 @@ class BackgroundWebView @JvmOverloads constructor(
     @Volatile
     var canPullDownMinimize: Boolean = false
 
-    var onPullDownToMiniPlayer: (() -> Unit)? = null
+    /** The finger pulls the player down; everything moves with it until it lets go. */
+    interface PullListener {
+        fun onPullStart()
+        fun onPull(distancePx: Float)
+        fun onPullEnd(distancePx: Float, velocityPxPerSecond: Float, cancelled: Boolean)
+    }
+
+    var pullListener: PullListener? = null
+
+    /** True while the comments panel or a menu lies over the page and handles its own slides. */
+    @Volatile
+    var pageCovered: Boolean = false
+
     var onSwipeUpToFullscreen: (() -> Unit)? = null
 
     /** While docked the view is only a picture; touches fall through to the mini player bar. */
@@ -58,13 +71,17 @@ class BackgroundWebView @JvmOverloads constructor(
     }
 
     private val density = context.resources.displayMetrics.density
-    private val pullThresholdPx = 85f * density
+    private val pullStartPx = 14f * density
 
     // The title sits right under the video; pulling it down docks the player too, at the page top
     private val titleHeightPx = 96f * density
     private val swipeUpThresholdPx = 60f * density
 
     private var startedOnVideo = false
+    private var pulling = false
+    private var pullFromY = 0f
+    private var velocity: VelocityTracker? = null
+    private var touchTime = 0L
     private var fullscreenOnRelease = false
     private var trackingPull = false
     private var pullTriggered = false
@@ -77,45 +94,49 @@ class BackgroundWebView @JvmOverloads constructor(
     /** Delivers an app-generated tap even while docked. */
     fun injectTouch(event: MotionEvent): Boolean = super.dispatchTouchEvent(event)
 
+    // Screen coordinates throughout: the view itself moves and shrinks during a pull
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             pullTriggered = false
             fullscreenOnRelease = false
+            pulling = false
         }
-        if (canPullDownMinimize && onPullDownToMiniPlayer != null) {
+        if (pulling) return continuePull(event)
+
+        if (canPullDownMinimize && pullListener != null) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    startX = event.x
-                    startY = event.y
-                    startedOnVideo = startY <= playerBottomPx
-                    trackingPull = startedOnVideo ||
-                        (scrollY < 24f * density && startY <= playerBottomPx + titleHeightPx)
+                    startX = event.rawX
+                    startY = event.rawY
+                    startedOnVideo = event.y <= playerBottomPx
+                    trackingPull = !pageCovered && (startedOnVideo ||
+                        (scrollY < 24f * density && event.y <= playerBottomPx + titleHeightPx))
+                    if (trackingPull) checkTouchedArea(event)
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    if (trackingPull && !pullTriggered) {
-                        val dx = event.x - startX
-                        val dy = event.y - startY
-                        if (dy > pullThresholdPx && dy > abs(dx) * 1.5f) {
-                            takeOver(event)
-                            onPullDownToMiniPlayer?.invoke()
-                            return true
-                        } else if (startedOnVideo && dy < -swipeUpThresholdPx && -dy > abs(dx) * 1.5f) {
-                            takeOver(event)
-                            fullscreenOnRelease = true
-                            return true
-                        } else if ((!startedOnVideo && dy < -24f * density) || abs(dx) > 40f * density) {
-                            trackingPull = false
-                        }
+                MotionEvent.ACTION_MOVE -> if (trackingPull) {
+                    val dx = event.rawX - startX
+                    val dy = event.rawY - startY
+                    if (dy > pullStartPx && dy > abs(dx) * 1.5f) {
+                        takeOver(event)
+                        pulling = true
+                        pullFromY = startY + pullStartPx
+                        velocity = VelocityTracker.obtain()
+                        pullListener?.onPullStart()
+                        return true
+                    } else if (startedOnVideo && dy < -swipeUpThresholdPx && -dy > abs(dx) * 1.5f) {
+                        takeOver(event)
+                        fullscreenOnRelease = true
+                        return true
+                    } else if ((!startedOnVideo && dy < -pullStartPx) || abs(dx) > 40f * density) {
+                        trackingPull = false
                     }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    trackingPull = false
-                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> trackingPull = false
             }
         } else {
             trackingPull = false
         }
-        // The finger is still down after a pull was recognised; the page must not see the rest
+        // The finger is still down after a swipe was recognised; the page must not see the rest
         if (pullTriggered) {
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 pullTriggered = false
@@ -128,6 +149,44 @@ class BackgroundWebView @JvmOverloads constructor(
             return true
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun continuePull(event: MotionEvent): Boolean {
+        val distance = (event.rawY - pullFromY).coerceAtLeast(0f)
+        // The tracker reads view coordinates, which are useless on a moving view
+        val onScreen = MotionEvent.obtain(event).apply { setLocation(event.rawX, event.rawY) }
+        velocity?.addMovement(onScreen)
+        onScreen.recycle()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> pullListener?.onPull(distance)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val tracked = velocity?.run {
+                    computeCurrentVelocity(1000)
+                    yVelocity
+                } ?: 0f
+                // On a busy phone a quick flick can arrive as too few points to track
+                val lasted = (event.eventTime - event.downTime).coerceAtLeast(1)
+                val speed = if (tracked == 0f && lasted < 400) distance * 1000f / lasted else tracked
+                // The last movement may have been skipped too; judge by where the finger lifted
+                pullListener?.onPull(distance)
+                velocity?.recycle()
+                velocity = null
+                pulling = false
+                pullTriggered = false
+                pullListener?.onPullEnd(distance, speed, event.actionMasked == MotionEvent.ACTION_CANCEL)
+            }
+        }
+        return true
+    }
+
+    /** Double-checks for a panel that opened a moment ago; [pageCovered] can be slightly behind. */
+    private fun checkTouchedArea(event: MotionEvent) {
+        val touch = event.downTime
+        touchTime = touch
+        val js = "!!(window.__ftCovered && window.__ftCovered(${event.x / width}, ${event.y / width}));"
+        evaluateJavascript(js) { covered ->
+            if (touchTime == touch && covered == "true") trackingPull = false
+        }
     }
 
     /** Ends the page's own handling of this touch, so it doesn't also scroll or tap. */
