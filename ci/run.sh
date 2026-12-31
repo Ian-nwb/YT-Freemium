@@ -19,18 +19,10 @@ import re;m=re.search(r'fabDownload[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]'
 
 real(){ adb shell am start-foreground-service -n $P/.DownloadService -a $P.ACTION_DOWNLOAD --es extra_url "'https://m.youtube.com/watch?v=dQw4w9WgXcQ'" --es extra_title "'Real'" --es extra_format $1 --es extra_quality 720 >/dev/null; sleep $2; }
 say "== 6 real, looked up before"; real mp3 25; real mp4 30
-adb shell "rm -rf /data/data/$P/cache/lookup"; say "== 7 real, not looked up"; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 5; real mp3 30
+adb shell "rm -rf /data/data/$P/cache/lookup"; say "== 6b other videos"; for v in 9bZkp7q19f0 jNQXAC9IVRw; do adb shell am start-foreground-service -n $P/.DownloadService -a $P.ACTION_DOWNLOAD --es extra_url "https://m.youtube.com/watch?v=$v" --es extra_title $v --es extra_format mp4 --es extra_quality 720; sleep 25; done
+say "== 7 real, not looked up"; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 5; real mp3 30
 st end
-E=/data/data/$P/no_backup/youtubedl-android; N=$(adb shell pm path $P | head -1 | sed 's/package://;s#/base.apk##' | tr -d '\r'); L=$(adb shell ls -d $N/lib/* | tr -d '\r')
-cat > /tmp/b.sh <<X
-export LD_LIBRARY_PATH=$E/packages/python/usr/lib:$E/packages/ffmpeg/usr/lib PYTHONHOME=$E/packages/python/usr SSL_CERT_FILE=$E/packages/python/usr/etc/tls/cert.pem HOME=/data/local/tmp
-run(){ $L/libpython.so $E/yt-dlp/yt-dlp -v --simulate --no-cache-dir --js-runtimes quickjs:$L/libqjs.so "\$@" "https://m.youtube.com/watch?v=dQw4w9WgXcQ" 2>&1 | while IFS= read -r l; do echo "\$(date +%s.%N | cut -c8-14) \$l"; done; echo "\$(date +%s.%N | cut -c8-14) END"; }
-echo FASTRUN; date +%s.%N | cut -c8-14; run --extractor-args "youtube:player_client=visionos;formats=dashy;skip=hls,dash,translated_subs"
-echo NOPAGE; date +%s.%N | cut -c8-14; run --extractor-args "youtube:player_client=visionos;formats=dashy;skip=hls,dash,translated_subs;player_skip=webpage,initial_data"
-echo FULLRUN; date +%s.%N | cut -c8-14; run
-X
-adb push /tmp/b.sh /data/local/tmp/b.sh; adb shell sh /data/local/tmp/b.sh 2>&1 | cut -c1-200 > out/verbose.txt
-adb logcat -d | grep -E "DownloadService: (MP3|MP4|Not allowed|FAST|FULL|Could)|VideoLookup|AndroidRuntime|ForegroundServiceDid" | cut -c1-330 >> $C
+adb logcat -d | grep -E "DownloadService: (MP3|MP4|Not allowed|FAST|FULL|Could)|VideoLookup|YoutubeDLException|AndroidRuntime|ForegroundServiceDid" | cut -c1-330 >> $C
 adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob

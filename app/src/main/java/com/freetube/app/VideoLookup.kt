@@ -73,14 +73,17 @@ object VideoLookup {
         fileFor(app, id).delete()
     }
 
-    private fun ask(app: Application, url: String, file: File): Boolean {
-        if (!FreeTubeApp.ensureYtDlInitialized(app)) return false
+    private fun ask(app: Application, url: String, file: File): Boolean =
+        FreeTubeApp.ensureYtDlInitialized(app) &&
+            (ask(app, url, file, DownloadService.QUICK_ARGS) || ask(app, url, file, DownloadService.FAST_ARGS))
+
+    private fun ask(app: Application, url: String, file: File, way: String): Boolean {
         val request = YoutubeDLRequest(url).apply {
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--socket-timeout", "20")
-            addOption("--extractor-args", DownloadService.FAST_ARGS)
+            addOption("--extractor-args", way)
             addOption("--cache-dir", File(app.cacheDir, "engine").absolutePath)
         }
         return try {

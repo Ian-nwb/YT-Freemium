@@ -70,6 +70,9 @@ class DownloadService : Service() {
          */
         const val FAST_ARGS = "youtube:player_client=visionos;formats=dashy;skip=hls,dash,translated_subs"
 
+        /** Also leaves out the video's web page, which takes longer to load than the answer itself. */
+        const val QUICK_ARGS = "$FAST_ARGS;player_skip=webpage,initial_data"
+
         /** Set while the service runs, so opening the app doesn't start what is already going on. */
         @Volatile
         private var running = false
@@ -245,10 +248,10 @@ class DownloadService : Service() {
     }
 
     /**
-     * YouTube answers different kinds of players differently. The first one needs no puzzle solved,
-     * which otherwise takes 10 to 16 seconds on a phone; the full set covers videos it can't play.
+     * Ways to ask YouTube for a video, quickest first. FULL has to solve a puzzle, which takes 10
+     * seconds or more on a phone, but covers videos the others can't get.
      */
-    private enum class Route { FAST, FULL }
+    private enum class Route { QUICK, FAST, FULL }
 
     /** With [lookup], YouTube has been asked already and only the files themselves are left to fetch. */
     private fun buildRequest(job: DownloadTask, tempDir: File, route: Route, lookup: File?): YoutubeDLRequest {
@@ -263,7 +266,11 @@ class DownloadService : Service() {
             } else {
                 addOption("--no-playlist")
             }
-            if (route == Route.FAST) addOption("--extractor-args", FAST_ARGS)
+            when (route) {
+                Route.QUICK -> addOption("--extractor-args", QUICK_ARGS)
+                Route.FAST -> addOption("--extractor-args", FAST_ARGS)
+                Route.FULL -> Unit
+            }
             // The library turns yt-dlp's cache off unless a folder is named
             addOption("--cache-dir", File(cacheDir, "engine").absolutePath)
             addOption("--concurrent-fragments", "8")
@@ -312,7 +319,7 @@ class DownloadService : Service() {
 
     private fun executeDownload(job: DownloadTask, tempDir: File, route: Route, lookup: File?) {
         val progress = DownloadProgress(hasSeparateAudio = job.format == FORMAT_MP4)
-        report(job, 0, if (route == Route.FAST) "Finding the video" else "Trying another way")
+        report(job, 0, if (route != Route.FULL) "Finding the video" else "Trying another way")
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
             YoutubeDL.getInstance().execute(buildRequest(job, tempDir, route, lookup), job.id) { _, eta, line ->
@@ -334,11 +341,12 @@ class DownloadService : Service() {
             report(job, 0, "Finding the video")
             VideoLookup.answer(application, job.url) { job.id in cancelled }
         }
-        // A lookup that failed was this same quick way, so asking again right now is a waste of time
+        // A lookup that failed has tried both quick ways, so asking again right now is a waste of time
         if (answer !is VideoLookup.Answer.Failed) {
             val lookup = (answer as? VideoLookup.Answer.Ready)?.file
-            if (attempt(job, tempDir, Route.FAST, lookup) == null) return
+            if (attempt(job, tempDir, Route.QUICK, lookup) == null) return
             VideoLookup.forget(application, job.url)
+            if (attempt(job, tempDir, Route.FAST) == null) return
         }
         val error = attempt(job, tempDir, Route.FULL) ?: return
         // The update waits for the other downloads, so skip it when one was just done or can't help
