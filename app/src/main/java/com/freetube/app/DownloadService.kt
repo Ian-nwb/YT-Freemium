@@ -7,10 +7,12 @@ import android.app.Service
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -25,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.UUID
@@ -56,6 +59,7 @@ class DownloadService : Service() {
         private val ID_SUFFIX = Regex("""\s*\[([A-Za-z0-9_-]{11})]$""")
         private const val NOTIFY_EVERY_MS = 700L
         private const val MAX_AT_ONCE = 3
+        private val AUDIO_SOURCES = setOf("m4a", "webm", "opus", "ogg", "mp4", "mp3")
 
         @Volatile
         var statusListener: ((message: String) -> Unit)? = null
@@ -72,6 +76,9 @@ class DownloadService : Service() {
 
     /** Downloads the user stopped, so their errors are not reported as failures. */
     private val cancelled: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Seconds until YouTube's answer was there and the file itself started coming in. */
+    private val foundAfter = ConcurrentHashMap<String, Long>()
 
     override fun onCreate() {
         super.onCreate()
@@ -114,6 +121,7 @@ class DownloadService : Service() {
                     try {
                         slots.withPermit { if (task.id !in cancelled) runDownload(task) }
                     } finally {
+                        Mp3Encoder.forget(task.id)
                         if (cancelled.remove(task.id)) DownloadTasks.remove(task.id)
                         finishOneJob()
                     }
@@ -156,7 +164,10 @@ class DownloadService : Service() {
         cancelled.add(id)
         // Gone from the page right away; the process may need a moment to stop
         DownloadTasks.remove(id)
-        serviceScope.launch { YoutubeDL.getInstance().destroyProcessById(id) }
+        serviceScope.launch {
+            Mp3Encoder.stop(id)
+            YoutubeDL.getInstance().destroyProcessById(id)
+        }
     }
 
     private fun finishOneJob() {
@@ -194,10 +205,13 @@ class DownloadService : Service() {
             } else {
                 addOption("--no-playlist")
             }
-            if (route == Route.FAST) addOption("--extractor-args", "youtube:player_client=visionos")
+            // "dashy" splits a file into 10 MB parts, which can then arrive side by side
+            if (route == Route.FAST) addOption("--extractor-args", "youtube:player_client=visionos;formats=dashy")
             // The library turns yt-dlp's cache off unless a folder is named
             addOption("--cache-dir", File(cacheDir, "engine").absolutePath)
-            addOption("--concurrent-fragments", "4")
+            addOption("--concurrent-fragments", "8")
+            // Without this, a missing part would leave a hole in the file
+            addOption("--abort-on-unavailable-fragments")
             addOption("--retries", "5")
             addOption("--fragment-retries", "5")
             addOption("--socket-timeout", "20")
@@ -210,12 +224,16 @@ class DownloadService : Service() {
             addOption("-o", "${tempDir.absolutePath}/$name [%(id)s].%(ext)s")
 
             if (job.format == FORMAT_MP3) {
-                addOption("-x")
-                addOption("--audio-format", "mp3")
                 addOption("-f", "bestaudio[ext=m4a]/bestaudio" + if (route == Route.FULL) "/best" else "")
-                // YouTube's audio is about 130 kbps, so more only makes converting slower
-                addOption("--audio-quality", "192K")
-                addOption("--embed-metadata")
+                // Mp3Encoder converts it, which makes yt-dlp's own repairs a waste of time
+                addOption("--fixup", "never")
+                addCommands(
+                    listOf(
+                        "--print-to-file",
+                        "after_move:%(.{title,artist,uploader})j",
+                        "${tempDir.absolutePath}/%(id)s.meta"
+                    )
+                )
             } else {
                 // H.264 plays on every phone. YouTube's VP9 and AV1 versions, the only ones above
                 // 1080p, stay as a fallback because older phones can't decode them.
@@ -237,10 +255,14 @@ class DownloadService : Service() {
 
     private fun executeDownload(job: DownloadTask, tempDir: File, route: Route) {
         val progress = DownloadProgress(hasSeparateAudio = job.format == FORMAT_MP4)
+        val started = SystemClock.elapsedRealtime()
         report(job, 0, "Starting")
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
             YoutubeDL.getInstance().execute(buildRequest(job, tempDir, route), job.id) { _, eta, line ->
+                if (line.startsWith("[download] Destination")) {
+                    foundAfter.putIfAbsent(job.id, (SystemClock.elapsedRealtime() - started) / 1000)
+                }
                 progress.read(line, eta)?.let { report(job, it.percent, it.detail) }
             }
         }
@@ -284,11 +306,44 @@ class DownloadService : Service() {
     }
 
     private fun finishedFiles(job: DownloadTask, dir: File): List<File> {
-        val ext = if (job.format == FORMAT_MP3) "mp3" else "mp4"
+        val types = if (job.format == FORMAT_MP3) AUDIO_SOURCES else setOf("mp4")
         return dir.listFiles()
-            ?.filter { it.isFile && it.extension.equals(ext, ignoreCase = true) && it.length() > 0 }
+            ?.filter { it.isFile && it.extension.lowercase() in types && it.length() > 0 }
             ?.sortedBy { it.name }
             .orEmpty()
+    }
+
+    private fun lengthOf(file: File): Double {
+        val reader = MediaMetadataRetriever()
+        return try {
+            reader.setDataSource(file.absolutePath)
+            (reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) / 1000.0
+        } catch (_: Exception) {
+            0.0 // Converted in one piece then
+        } finally {
+            reader.release()
+        }
+    }
+
+    private fun convertToMp3(job: DownloadTask, source: File): File {
+        if (source.extension.equals("mp3", ignoreCase = true)) return source
+        val id = ID_SUFFIX.find(source.nameWithoutExtension)?.groupValues?.get(1)
+        val info = try {
+            JSONObject(File(source.parentFile, "$id.meta").readLines().last())
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        fun text(key: String) = if (info.isNull(key)) null else info.optString(key).takeIf { it.isNotBlank() }
+
+        val target = File(source.parentFile, "${source.nameWithoutExtension}.mp3")
+        Mp3Encoder.encode(
+            this, job.id, source, target,
+            seconds = lengthOf(source),
+            title = text("title"),
+            artist = text("artist") ?: text("uploader")
+        )
+        source.delete()
+        return target
     }
 
     private fun runDownload(job: DownloadTask) {
@@ -308,13 +363,23 @@ class DownloadService : Service() {
 
         val tempDir = File(cacheDir, "dl_${UUID.randomUUID()}").apply { mkdirs() }
         try {
+            val started = SystemClock.elapsedRealtime()
             downloadWithRetry(job, tempDir)
+            val downloaded = SystemClock.elapsedRealtime()
 
             val targetExt = if (job.format == FORMAT_MP3) "mp3" else "mp4"
-            val outputFiles = finishedFiles(job, tempDir)
+            var outputFiles = finishedFiles(job, tempDir)
             if (outputFiles.isEmpty()) {
                 throw IllegalStateException("No output file produced")
             }
+            if (job.format == FORMAT_MP3) {
+                outputFiles = outputFiles.mapIndexed { i, file ->
+                    val which = if (outputFiles.size > 1) "${i + 1} of ${outputFiles.size} • " else ""
+                    report(job, 99, which + "Converting")
+                    convertToMp3(job, file)
+                }
+            }
+            val converted = SystemClock.elapsedRealtime()
 
             report(job, 99, "Saving")
             var savedCount = 0
@@ -334,13 +399,19 @@ class DownloadService : Service() {
                 "$savedCount files are in ${folderFor(targetExt)}"
             }
             DownloadTasks.remove(job.id)
-            notifyResult("$label saved", summary)
+            // Shown when the notification is expanded, to tell a slow network from a slow phone
+            val found = foundAfter[job.id] ?: 0
+            val times = "Finding it took ${found}s, downloading ${((downloaded - started) / 1000 - found).coerceAtLeast(0)}s" +
+                if (job.format == FORMAT_MP3) ", converting ${(converted - downloaded) / 1000}s" else ""
+            Log.i("DownloadService", "$label: $times (converting ${converted - downloaded} ms)")
+            notifyResult("$label saved", summary, times)
             statusListener?.invoke("Saved: $summary")
         } catch (e: Exception) {
             if (job.id in cancelled) return
             Log.e("DownloadService", "Download error", e)
             fail(job, DownloadErrors.explain(e.message))
         } finally {
+            foundAfter.remove(job.id)
             tempDir.deleteRecursively()
         }
     }
@@ -463,15 +534,15 @@ class DownloadService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun notifyResult(title: String, message: String) =
-        notificationManager.notify(resultNotificationSeq++, resultNotification(title, message))
+    private fun notifyResult(title: String, message: String, extra: String? = null) =
+        notificationManager.notify(resultNotificationSeq++, resultNotification(title, message, extra))
 
-    private fun resultNotification(title: String, message: String): Notification =
+    private fun resultNotification(title: String, message: String, extra: String? = null): Notification =
         NotificationCompat.Builder(this, FreeTubeApp.CHANNEL_DOWNLOAD)
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle(title)
             .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(message, extra).joinToString("\n")))
             .setContentIntent(openDownloads())
             .setAutoCancel(true)
             .build()

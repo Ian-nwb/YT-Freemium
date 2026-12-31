@@ -8,6 +8,8 @@ import android.os.Build
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +26,7 @@ class FreeTubeApp : Application() {
 
         private const val PREFS_YTDL = "freetube_ytdl"
         private const val KEY_LAST_UPDATE_MS = "last_ytdl_update_ms"
+        private const val KEY_WARMED = "warmed_version"
         private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
         @Volatile
@@ -34,6 +37,7 @@ class FreeTubeApp : Application() {
         var ytDlInitError: String? = null
             private set
 
+        private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val initLock = Any()
         private val updateLock = Any()
 
@@ -52,7 +56,7 @@ class FreeTubeApp : Application() {
             synchronized(initLock) {
                 if (isYtDlInitialized) return true
                 return try {
-                    DownloadEngine.preferBundled(app)
+                    DownloadEngine.prepare(app)
                     YoutubeDL.getInstance().init(app)
                     FFmpeg.getInstance().init(app)
                     isYtDlInitialized = true
@@ -66,6 +70,32 @@ class FreeTubeApp : Application() {
             }
         }
 
+        /**
+         * Python compiles the engine the first time it runs. Doing that ahead of time keeps it out of
+         * someone's first download. The address is cut short on purpose: it loads the YouTube part of
+         * the engine, which then stops without contacting YouTube.
+         */
+        private fun warmUp(app: Application) {
+            val prefs = app.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE)
+            val version = DownloadEngine.installedVersion(app) ?: "built-in"
+            if (prefs.getString(KEY_WARMED, null) == version) return
+            try {
+                whileEngineInUse {
+                    YoutubeDL.getInstance().execute(YoutubeDLRequest("https://www.youtube.com/watch?v=x"), null, null)
+                }
+            } catch (_: YoutubeDLException) {
+                // Always ends in an error, for the short address
+            }
+            prefs.edit().putString(KEY_WARMED, version).apply()
+        }
+
+        /** Gets the engine ready in the background, for when a download looks likely. */
+        fun prepareForDownloads(app: Application) {
+            backgroundScope.launch {
+                if (ensureYtDlInitialized(app)) warmUp(app)
+            }
+        }
+
         fun ensureYtDlUpdated(app: Application, force: Boolean = false): DownloadEngine.Update? {
             if (!ensureYtDlInitialized(app)) return null
             synchronized(updateLock) {
@@ -76,18 +106,22 @@ class FreeTubeApp : Application() {
                     return DownloadEngine.Update.ALREADY_CURRENT
                 }
                 return try {
-                    val lock = engineLock.writeLock()
-                    if (force) {
-                        lock.lock()
-                    } else if (!lock.tryLock()) {
-                        // A routine update can wait for another day; downloads should not
-                        return DownloadEngine.Update.ALREADY_CURRENT
+                    val fresh = DownloadEngine.fetchUpdate(app)
+                    if (fresh != null) {
+                        val lock = engineLock.writeLock()
+                        if (force) {
+                            lock.lock()
+                        } else if (!lock.tryLock()) {
+                            // A routine update can wait for another day; downloads should not
+                            return DownloadEngine.Update.ALREADY_CURRENT
+                        }
+                        try {
+                            DownloadEngine.install(app, fresh.zip, fresh.version)
+                        } finally {
+                            lock.unlock()
+                        }
                     }
-                    val status = try {
-                        DownloadEngine.update(app)
-                    } finally {
-                        lock.unlock()
-                    }
+                    val status = if (fresh != null) DownloadEngine.Update.DONE else DownloadEngine.Update.ALREADY_CURRENT
                     prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
                     status
                 } catch (e: Exception) {
@@ -98,18 +132,17 @@ class FreeTubeApp : Application() {
         }
     }
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     override fun onCreate() {
         super.onCreate()
         AppTheme.apply(this)
         createNotificationChannels()
-        appScope.launch {
+        backgroundScope.launch {
             // Unpacking and updating the download engine is heavy; let the home page load first.
             // A download started earlier than this prepares the engine itself.
             delay(20_000)
             if (ensureYtDlInitialized(this@FreeTubeApp)) {
                 ensureYtDlUpdated(this@FreeTubeApp, force = false)
+                warmUp(this@FreeTubeApp)
             }
         }
     }
