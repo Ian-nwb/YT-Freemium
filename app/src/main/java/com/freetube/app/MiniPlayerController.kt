@@ -40,7 +40,7 @@ class MiniPlayerController(
         set(value) {
             if (value.width() <= 0f || value.height() <= 0f || value == field) return
             field = value
-            if (active && animator?.isRunning != true) apply(frame)
+            if (active && !busy) apply(frame)
         }
 
     private val density = card.resources.displayMetrics.density
@@ -57,17 +57,24 @@ class MiniPlayerController(
     private var frame = RectF()
     private var animator: ValueAnimator? = null
 
+    /** The part of the player view that is drawn, and how round its corners look on screen. */
+    private var visible = Rect()
+    private var corner = 0f
+
+    /** 0 is the watch page, 1 is the card. */
+    private var progress = 0f
+
     private val playPause: ImageButton = card.findViewById(R.id.btnMiniPlayPause)
     private val dimButton = Runnable { playPause.background.mutate().alpha = 0 }
 
     private val roundedOutline = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
-            val region = Rect().also { videoRegion.roundOut(it) }
-            outline.setRoundRect(region, radius / max(player.scaleX, 0.01f))
+            outline.setRoundRect(visible, corner / max(player.scaleX, 0.01f))
         }
     }
 
     // All frames are in the parent's coordinates; its padding holds the system bars
+    private val busy get() = animator?.isRunning == true
     private val parent get() = card.parent as View
     private val areaLeft get() = parent.paddingLeft.toFloat()
     private val areaRight get() = (parent.width - parent.paddingRight).toFloat()
@@ -124,27 +131,105 @@ class MiniPlayerController(
         }
     }
 
-    /** Shrinks the player from the watch page into the card. */
+    /** Follows a finger pulling the watch page down: the video stays under it while shrinking. */
+    fun pullStart() {
+        animator?.cancel()
+        stashed = false
+        player.outlineProvider = roundedOutline
+        player.clipToOutline = true
+    }
+
+    fun pull(distance: Float) {
+        val travel = (cardFrame().top - pageFrame().top).coerceAtLeast(1f)
+        applyProgress((distance / travel).coerceIn(0f, 1f), cardFrame())
+    }
+
+    /** True when letting go here should dock the player rather than spring back. */
+    fun shouldDock(velocity: Float): Boolean {
+        val fast = 900f * density
+        return velocity > fast || (progress > 0.28f && velocity > -fast / 2)
+    }
+
+    /** Springs back to the watch page after a pull that didn't go far enough. */
+    fun pullCancel(onDone: () -> Unit) = animateProgress(to = 0f, card = cardFrame()) {
+        reset()
+        onDone()
+    }
+
+    /** Shrinks the player into the card, continuing from wherever a pull left it. */
     fun show(animate: Boolean) {
         active = true
         stashed = false
-        card.visibility = View.VISIBLE
         player.outlineProvider = roundedOutline
         player.clipToOutline = true
+        onMoved(dockLeft)
+        if (!animate) {
+            progress = 1f
+            settle(animate = false)
+            showCard()
+            return
+        }
+        animateProgress(to = 1f, card = cardFrame()) {
+            if (active) {
+                apply(cardFrame())
+                showCard()
+            }
+        }
+    }
+
+    private fun showCard() {
+        card.visibility = View.VISIBLE
         showButton()
-        if (animate) apply(pageFrame())
-        settle(animate)
     }
 
     /** Puts the player back to normal, growing out of the card when [animate] is set. */
     fun hide(animate: Boolean) {
-        if (!active) {
+        val wasActive = active
+        active = false
+        card.visibility = View.GONE
+        if (!wasActive || !animate) {
             reset()
             return
         }
-        active = false
-        card.visibility = View.GONE
-        if (animate) moveTo(pageFrame()) { if (!active) reset() } else reset()
+        animateProgress(to = 0f, card = RectF(frame)) { if (!active) reset() }
+    }
+
+    private fun animateProgress(to: Float, card: RectF, onEnd: () -> Unit) {
+        animator?.cancel()
+        val from = progress
+        var cancelled = false
+        animator = ValueAnimator.ofFloat(from, to).apply {
+            // A pull that is nearly there only needs a short finish
+            duration = (120 + 180 * abs(to - from)).toLong()
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { applyProgress(it.animatedValue as Float, card) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: android.animation.Animator) { cancelled = true }
+            })
+            doOnEnd { if (!cancelled) onEnd() }
+            start()
+        }
+    }
+
+    private fun applyProgress(value: Float, card: RectF) {
+        progress = value
+        if (videoRegion.isEmpty) return
+        val page = pageFrame()
+        fun mix(a: Float, b: Float) = a + (b - a) * value
+        frame = RectF(
+            mix(page.left, card.left), mix(page.top, card.top),
+            mix(page.right, card.right), mix(page.bottom, card.bottom)
+        )
+        // The title and comments below the video fold away as it shrinks
+        val belowVideo = (player.height - videoRegion.bottom).coerceAtLeast(0f)
+        val fold = (1f - value) * (1f - value)
+        visible = Rect(
+            videoRegion.left.toInt(), videoRegion.top.toInt(),
+            videoRegion.right.roundToInt(), (videoRegion.bottom + belowVideo * fold).roundToInt()
+        )
+        corner = radius * value
+        place(frame.width() / videoRegion.width(), frame.centerX(), frame.centerY())
+        player.invalidateOutline()
     }
 
     /** Fills a picture-in-picture window with just the video. */
@@ -154,6 +239,7 @@ class MiniPlayerController(
         player.clipToOutline = false
         player.outlineProvider = null
         val scale = max(width / videoRegion.width(), height / videoRegion.height())
+        visible = Rect().also { videoRegion.roundOut(it) }
         place(scale, width / 2f, height / 2f)
     }
 
@@ -188,16 +274,19 @@ class MiniPlayerController(
         return if (large) room else minOf(room, 212f * density)
     }
 
-    private fun settle(animate: Boolean = true) {
+    private fun cardFrame(): RectF {
         val w = cardWidth()
         val h = w * 9f / 16f
         val left = if (dockLeft) areaLeft + margin else areaRight - margin - w
         val top = if (dockTop) areaTop + margin else areaBottom - margin - h
-        val target = RectF(left, top, left + w, top + h)
+        return RectF(left, top, left + w, top + h)
+    }
+
+    private fun settle(animate: Boolean = true) {
         onMoved(dockLeft)
-        if (animate) moveTo(target) else {
+        if (animate) moveTo(cardFrame()) else {
             animator?.cancel()
-            apply(target)
+            apply(cardFrame())
         }
     }
 
@@ -275,6 +364,8 @@ class MiniPlayerController(
         card.translationX = target.left - card.left
         card.translationY = target.top - card.top
         val scale = minOf(target.width() / videoRegion.width(), target.height() / videoRegion.height())
+        visible = Rect().also { videoRegion.roundOut(it) }
+        corner = radius
         place(scale, target.centerX(), target.centerY())
         player.invalidateOutline()
     }
@@ -287,11 +378,12 @@ class MiniPlayerController(
         player.scaleY = scale
         player.translationX = centerX - videoRegion.centerX() * scale - player.left
         player.translationY = centerY - videoRegion.centerY() * scale - player.top
-        player.clipBounds = Rect().also { videoRegion.roundOut(it) }
+        player.clipBounds = visible
     }
 
     private fun reset() {
         animator?.cancel()
+        progress = 0f
         player.clipToOutline = false
         player.outlineProvider = null
         player.clipBounds = null

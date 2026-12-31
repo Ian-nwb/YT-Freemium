@@ -23,7 +23,8 @@ class PlaybackBridge(
     private val onVideoSize: (width: Int, height: Int) -> Unit,
     private val onOpenBrowse: (url: String) -> Unit,
     private val canAutoResume: () -> Boolean,
-    private val onSegmentSkipped: (category: String) -> Unit
+    private val onSegmentSkipped: (category: String) -> Unit,
+    private val onCovered: (covered: Boolean) -> Unit
 ) {
 
     @JavascriptInterface
@@ -67,6 +68,11 @@ class PlaybackBridge(
     @JavascriptInterface
     fun openBrowse(url: String) {
         onOpenBrowse(url)
+    }
+
+    @JavascriptInterface
+    fun notifyCovered(covered: Boolean) {
+        onCovered(covered)
     }
 
     @JavascriptInterface
@@ -923,6 +929,7 @@ class PlaybackBridge(
                     tryAutoSkipAd();
                     preventIdlePause();
                     syncFullscreen();
+                    syncCovered();
                     tickCount++;
                     if (location.href !== lastUrl || document.title !== lastTitle) {
                         lastUrl = location.href;
@@ -969,15 +976,27 @@ class PlaybackBridge(
                     return true;
                 };
 
-                // What is under a touch, given in widths of the screen: 'video', 'title' or 'other'
-                window.__ftTouchArea = function(x, y) {
+                // Panels and menus that lie over the watch page and slide shut themselves
+                const COVERS = 'ytm-engagement-panel, bottom-sheet-container, panel-container, [role="dialog"]';
+                window.__ftCovered = function(x, y) {
                     const el = document.elementFromPoint(x * innerWidth, y * innerWidth);
-                    if (!el || !el.closest) return 'other';
-                    if (el.closest('ytm-engagement-panel, bottom-sheet-container, panel-container, [role="dialog"]')) return 'other';
-                    if (el.closest('ytm-slim-video-metadata-section-renderer')) return 'title';
-                    if (el.closest('#player-container-id, .player-placeholder') || el.tagName === 'VIDEO') return 'video';
-                    return 'other';
+                    return Boolean(el && el.closest && el.closest(COVERS));
                 };
+                let lastCovered = false;
+                function syncCovered() {
+                    const covered = Array.from(document.querySelectorAll(COVERS)).some(function(el) {
+                        const b = el.getBoundingClientRect();
+                        return b.height > 80 && b.width > 80 && b.top < innerHeight - 40;
+                    });
+                    if (covered === lastCovered) return;
+                    lastCovered = covered;
+                    if (window.$BRIDGE_NAME) window.$BRIDGE_NAME.notifyCovered(covered);
+                }
+                ['click', 'touchend'].forEach(function(evt) {
+                    origDocAdd.call(document, evt, function() {
+                        [60, 350, 700].forEach(function(ms) { setTimeout(syncCovered, ms); });
+                    }, { passive: true, capture: true });
+                });
 
                 // Where the video sits on the page, in CSS px: "top,height,viewportWidth"
                 window.__ftPlayerRect = function() {

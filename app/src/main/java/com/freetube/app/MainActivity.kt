@@ -738,8 +738,28 @@ class MainActivity : AppCompatActivity() {
     // region Player surface
 
     private fun setupMiniPlayer() {
-        webView.onPullDownToMiniPlayer = {
-            if (playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
+        webView.pullListener = object : BackgroundWebView.PullListener {
+            override fun onPullStart() {
+                placeholder.hide()
+                fabDownload.visibility = View.GONE
+                tvModeBadge.visibility = View.GONE
+                // The feed shows through behind the shrinking player
+                browseWebView.onResume()
+                mini.pullStart()
+            }
+
+            override fun onPull(distancePx: Float) = mini.pull(distancePx)
+
+            override fun onPullEnd(distancePx: Float, velocityPxPerSecond: Float, cancelled: Boolean) {
+                if (!cancelled && mini.shouldDock(velocityPxPerSecond)) {
+                    setPlayerState(PlayerState.MINI)
+                } else {
+                    mini.pullCancel {
+                        if (playerState == PlayerState.EXPANDED) browseWebView.onPause()
+                        updateFloatingControlsVisibility()
+                    }
+                }
+            }
         }
         webView.onSwipeUpToFullscreen = {
             if (playerState == PlayerState.EXPANDED && customView == null) {
@@ -830,6 +850,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playVideo(url: String, title: String = "") {
+        webView.pageCovered = false
         val shorts = YouTubeUrls.isShorts(url)
         if (shorts && shortsLimit.isUsedUp) {
             showShortsLimit()
@@ -926,7 +947,12 @@ class MainActivity : AppCompatActivity() {
             webView.resumeTimers()
             webView.evaluateJavascript("window.__ftResetPullTouch && window.__ftResetPullTouch();", null)
             updateMiniPlayerUi()
-            refreshPlayerBounds { if (playerState == PlayerState.MINI) mini.show(animate) }
+            // The position is already known; asking the page again would delay the animation
+            if (mini.videoRegion.isEmpty) {
+                refreshPlayerBounds { if (playerState == PlayerState.MINI) mini.show(animate) }
+            } else {
+                mini.show(animate)
+            }
         } else {
             mini.hide(animate && previous == PlayerState.MINI && state == PlayerState.EXPANDED)
         }
@@ -1127,7 +1153,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (!isInPictureInPictureMode) Toast.makeText(this, "Skipped $what", Toast.LENGTH_SHORT).show()
                 }
-            }
+            },
+            onCovered = { covered -> webView.pageCovered = covered }
         )
         webView.addJavascriptInterface(bridge, PlaybackBridge.BRIDGE_NAME)
 

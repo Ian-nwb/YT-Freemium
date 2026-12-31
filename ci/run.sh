@@ -18,12 +18,19 @@ C=out/checks.txt
 adb shell settings put global hide_error_dialogs 1
 adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
 view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
-TA(){ js watch "'$1: '+[230,300,350].map(y=>__ftTouchArea(0.4,(y)/innerWidth)).join(',')+' panels='+[...document.querySelectorAll('ytm-engagement-panel,[role=dialog],panel-container')].filter(e=>e.offsetHeight>50).map(e=>e.tagName+Math.round(e.getBoundingClientRect().top)).join(' ')" >> $C; }
-TA "areas at y=230,300,350"
-adb shell input tap 500 1085; sleep 6; shot 01-comments; TA "with comments open"
-adb shell input swipe 540 790 540 1500 350; sleep 3; shot 02-slid-closed; TA "after sliding"
-adb shell input swipe 540 850 540 1450 350; sleep 3; shot 03-title-pull
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 3; adb shell input swipe 540 400 540 1000 350; sleep 3; shot 04-video-pull
+B(){ js watch "'$1: panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement" >> $C; adb shell dumpsys activity $P | grep -oE "ImageButton\{[^}]*btnMiniClose\}|FrameLayout\{[^}]*miniCard\}" | tail -1 | cut -c1-70 >> $C; }
+drag(){ # x y0 y1 steps hold
+ adb shell input motionevent DOWN $1 $2; for i in $(seq 1 $4); do adb shell input motionevent MOVE $1 $(( $2 + ($3-$2)*i/$4 )); done; }
+node ci/cdp.mjs 9222 watch ci/fake.js >> $C; js watch "document.querySelector('.ytp-cued-thumbnail-overlay')?.remove();1"; sleep 2
+drag 540 400 800 6; shot 01-drag-small; drag2(){ adb shell input motionevent MOVE 540 $1; }
+drag2 1100; shot 02-drag-mid; drag2 1600; shot 03-drag-far; drag2 2000; shot 04-drag-end
+drag2 900; drag2 600; sleep 0.4; drag2 560; sleep 0.4; drag2 550; adb shell input motionevent UP 540 550; sleep 2; shot 05-sprung-back; B "sprung back"
+drag 540 400 1500 8; adb shell input motionevent UP 540 1500; sleep 2; shot 06-docked; B docked
+adb shell input tap 750 1990; sleep 3; shot 07-expanded; B expanded
+adb shell input swipe 540 850 540 1450 300; sleep 3; shot 08-title-pull; B "title pull"
+adb shell input tap 750 1990; sleep 3; adb shell input tap 500 1085; sleep 6; adb shell input swipe 540 790 540 1500 350; sleep 3; shot 09-comments-slid; B "comments slid shut"
+adb shell input tap 500 1085; sleep 1; adb shell input swipe 540 790 540 1500 300; sleep 3; B "comments slid shut quickly"
+adb shell input keyevent 4; sleep 3; shot 10-back; B back
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
