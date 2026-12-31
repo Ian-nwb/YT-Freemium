@@ -426,7 +426,7 @@ class DownloadService : Service() {
             val left = until - SystemClock.elapsedRealtime()
             if (left <= 0) return
             if (job.id in cancelled) throw InterruptedException()
-            report(job, 0, if (job.id in slowBecause) SLOWER else GETTING_READY)
+            report(job, 0, if (slowBecause.containsKey(job.id)) SLOWER else GETTING_READY)
             Thread.sleep(left.coerceAtMost(250))
         }
     }
