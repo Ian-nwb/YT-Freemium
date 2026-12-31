@@ -136,6 +136,7 @@ class MainActivity : AppCompatActivity() {
     private var lastPositionMs = 0L
     private var shownDark = true
     private var themeChecked = false
+    private var videoAfterTheme: String? = null
     private var playerWarm = false
     private var lastOpenedId: String? = null
     private var miniOnLeft = false
@@ -256,7 +257,7 @@ class MainActivity : AppCompatActivity() {
         val incomingUrl = extractIncomingUrl(intent)
         when {
             // A recreated activity keeps its old intent; don't replay it
-            restore?.playerUrl != null -> playVideo(restore.playerUrl)
+            restore?.playerUrl != null -> videoAfterTheme = restore.playerUrl
             savedInstanceState != null -> Unit
             incomingUrl != null -> openUrl(incomingUrl)
             startPage == START_DOWNLOADS -> openDownloads()
@@ -603,7 +604,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Right after a theme change YouTube can still answer with the old colors once. */
     private fun matchPageTheme() {
-        if (themeChecked || !YouTubeUrls.isYouTubeHost(browseWebView.url?.let { Uri.parse(it).host })) return
+        if (themeChecked || !YouTubeUrls.isYouTubeHost(browseWebView.url?.let { Uri.parse(it).host })) {
+            resumeAfterTheme()
+            return
+        }
         themeChecked = true
         browseWebView.evaluateJavascript(
             "(function(){var c=getComputedStyle(document.body).backgroundColor.match(/[0-9.]+/g);" +
@@ -611,8 +615,15 @@ class MainActivity : AppCompatActivity() {
                 "if(!c||c[3]==='0')return 'none';return (+c[0])+(+c[1])+(+c[2])<380?'dark':'light';})()"
         ) { shown ->
             val wanted = if (shownDark) "\"dark\"" else "\"light\""
-            if (shown != "\"none\"" && shown != wanted) browseWebView.reload()
+            if (shown != "\"none\"" && shown != wanted) browseWebView.reload() else resumeAfterTheme()
         }
+    }
+
+    /** The video comes back only once the colors are settled, so its page gets the right ones too. */
+    private fun resumeAfterTheme() {
+        val url = videoAfterTheme ?: return
+        videoAfterTheme = null
+        if (playerState == PlayerState.HIDDEN) playVideo(url)
     }
 
     /** Colors are fixed when a screen is built, so a new theme rebuilds it and returns to the same spot. */

@@ -21,25 +21,19 @@ view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
 B(){ js watch "'$1: panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement" >> $C; adb shell dumpsys activity $P | grep -oE "ImageButton\{[^}]*btnMiniClose\}|FrameLayout\{[^}]*miniCard\}" | tail -1 | cut -c1-70 >> $C; }
 drag(){ # x y0 y1 steps hold
  adb shell input motionevent DOWN $1 $2; for i in $(seq 1 $4); do adb shell input motionevent MOVE $1 $(( $2 + ($3-$2)*i/$4 )); done; }
-node ci/cdp.mjs 9222 watch ci/fake.js >> $C; js watch "document.querySelector('.ytp-cued-thumbnail-overlay')?.remove();1"; sleep 2
 STATE(){ V=$(adb shell dumpsys activity $P | grep "miniCard" | head -1 | grep -oE "\{[a-f0-9]+ [A-Z.]+"); echo "$1: card=$V $(js watch "'panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement+' v='+new URLSearchParams(location.search).get('v')")" >> $C; }
-RE(){ view "https://youtu.be/aqz-KE-bpKQ"; sleep 3; }
-DBG(){ js watch "(()=>{const C='ytm-engagement-panel, bottom-sheet-container, panel-container, [role=\"dialog\"]';const at=y=>{const e=document.elementFromPoint(206,y);let p=[];for(let x=e;x&&p.length<9;x=x.parentElement)p.push(x.tagName.toLowerCase()+(x.id?'#'+x.id:'')+(x.getAttribute('role')?'['+x.getAttribute('role')+']':''));return y+': '+p.join('<')};return '$1 scroll='+scrollY+' rect='+__ftPlayerRect()+' covers='+[...document.querySelectorAll(C)].map(e=>{const b=e.getBoundingClientRect();return e.tagName+'.'+String(e.className).slice(0,30)+[b.left,b.top,b.width,b.height].map(Math.round)}).join(' ; ')+' '+at(252)+' '+at(275)})()" >> $C; }
-DBG first; STATE start
-adb shell input swipe 540 790 540 1290 300; sleep 3; STATE "title pull 790 (want V)"; RE
-adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title pull 850 (want V)"; RE
-adb shell input swipe 300 820 300 1320 500; sleep 3; STATE "slower title pull 820 (want V)"; RE
-js watch "(()=>{const c=document.querySelector('yt-video-metadata-carousel-view-model');const b=c.getBoundingClientRect();return 'comments card '+[b.left,b.top,b.width,b.height].map(Math.round)})()" >> $C
-adb shell input tap 540 1210; sleep 6; STATE "comments open"; shot 01-comments; adb shell input swipe 540 790 540 1500 350; sleep 3; STATE "comments slid (want G)"
-adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title pull after comments (want V)"
-adb shell input tap 1000 1945; sleep 2
-adb shell am force-stop $P; adb shell "run-as $P sh -c 'mkdir -p shared_prefs; echo \"<map><string name=\\\"theme\\\">light</string></map>\" > shared_prefs/freetube_theme.xml'"
-adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 16; fwd; shot 02-light-home
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 8; adb shell input tap 960 2250; sleep 3
-for i in 1 2 3; do adb shell input swipe 540 1900 540 900 400; sleep 1; done; adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null; shot 03-sheet-end
+STATE start
+adb shell input tap 540 1210; sleep 6; STATE "comments open"; shot 01-comments
+adb shell input swipe 540 790 540 1500 350; sleep 3; STATE "comments slid (want G)"; shot 02-slid
+adb shell input tap 540 1210; sleep 1.2; adb shell input swipe 540 790 540 1500 250; sleep 3; STATE "opened then slid fast (want G)"; shot 03-fast
+adb shell input tap 540 1210; sleep 5; adb shell input swipe 540 1700 540 1100 300; sleep 2; adb shell input swipe 540 1100 540 1700 300; sleep 2; STATE "scrolling inside comments (want G)"; adb shell input swipe 540 790 540 1500 350; sleep 3
+adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title pull after comments (want V)"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
+sw(){ adb shell input tap 960 2250; sleep 3; for i in 1 2 3; do adb shell input swipe 540 1900 540 900 400; sleep 1; done; adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null
 XY=$(python3 -c "
-import re;s=open('/tmp/u.xml').read();m=re.search(r'text=\"Dark\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s);a,b,c,d=map(int,m.groups());print((a+c)//2,(b+d)//2)"); echo "dark chip $XY" >> $C
-adb shell input tap $XY; sleep 14; shot 04-switched-dark; fwd; node ci/cdp.mjs 9222 list >> $C; adb shell input keyevent 4; sleep 3; shot 05-dark-home
+import re,sys;s=open('/tmp/u.xml').read();m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s);a,b,c,d=map(int,m.groups());print((a+c)//2,(b+d)//2)"); adb shell input tap $XY; sleep 16; fwd; }
+sw Light; shot 04-to-light; js watch "'after light: '+location.search+' '+matchMedia('(prefers-color-scheme: dark)').matches" >> $C
+sw Dark; shot 05-to-dark; js watch "'after dark: '+location.search+' '+matchMedia('(prefers-color-scheme: dark)').matches" >> $C
+adb shell input keyevent 4; sleep 3; shot 06-mini
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
