@@ -30,6 +30,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.View
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -933,6 +934,7 @@ class MainActivity : AppCompatActivity() {
         updateNavUi()
         updateFloatingControlsVisibility()
         updatePipParams()
+        updateKeepScreenOn()
     }
 
     /** Asks the page where the video is. Everything that moves the player relies on this. */
@@ -1057,7 +1059,10 @@ class MainActivity : AppCompatActivity() {
                     currentUrl = url
                     updateMiniPlayerUi(positionMs, durationMs)
                     if (!isInPictureInPictureMode) refreshPlayerBounds()
-                    if (changed) updatePipParams()
+                    if (changed) {
+                        updatePipParams()
+                        updateKeepScreenOn()
+                    }
                     if (playing) {
                         playerSpinner.visibility = View.GONE
                         placeholder.hide()
@@ -1373,6 +1378,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyConfigToWebView() {
+        updateKeepScreenOn()
         val js = "window.__ftApplyConfig && window.__ftApplyConfig(" +
             "'${activeMode()}', '${activeQuality()}', $loopEnabled, $playbackSpeed, " +
             "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, " +
@@ -1404,6 +1410,13 @@ class MainActivity : AppCompatActivity() {
             tvModeBadge.text = parts.joinToString(" • ")
             tvModeBadge.visibility = View.VISIBLE
         }
+    }
+
+    /** Like YouTube: the screen never times out during a video, but may once it is paused or audio only. */
+    private fun updateKeepScreenOn() {
+        val watching = isPlaying && playerState != PlayerState.HIDDEN && activeMode() != MODE_AUDIO_ONLY
+        if (watching) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun canAutoPip(): Boolean =

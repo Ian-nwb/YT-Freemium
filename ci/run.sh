@@ -16,14 +16,15 @@ len(){ adb shell dumpsys media_session | grep -A40 "FreeTubeSession" | grep -iE 
 dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-110 | sed "s/^/$1: /" >> $C; }
 C=out/checks.txt
 adb shell settings put global hide_error_dialogs 1
-adb root; sleep 4
-mkdir -p /tmp/srv; for i in 1 2; do ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 90 -c:v libx264 -b:v 300k -minrate 300k -maxrate 300k -bufsize 600k -x264-params nal-hrd=cbr -pix_fmt yuv420p "/tmp/srv/Clip$i.mp4"; done
-python3 ci/slow.py >/tmp/srv.log 2>&1 &
-adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 24; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-for i in 1 2; do adb shell "am start-foreground-service -n $P/.DownloadService -a com.freetube.app.ACTION_DOWNLOAD --es extra_url 'http://10.0.2.2:8000/Clip$i.mp4' --es extra_title 'Clip $i' --es extra_format mp4 --es extra_quality 720" >/dev/null; done
-adb shell am start -n $P/.DownloadsActivity >/dev/null; sleep 22; shot 20-two
-echo "before cancel: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C
-sleep 3; echo "running: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C; adb shell input tap 997 390; sleep 60; echo "saved: $(adb shell ls /sdcard/Download/FreeTube | tr '\n' ' ') leftovers: $(adb shell ls /data/data/$P/cache | grep -c dl_)" >> $C; shot 30-end
+adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
+adb shell svc power stayon false; adb shell settings put system screen_off_timeout 15000
+W(){ echo "$1: $(adb shell dumpsys power | grep -m1 mWakefulness=)" >> $C; }
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 10; adb shell input tap 540 1500 ; sleep 1; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
+node ci/cdp.mjs 9222 watch ci/fake.js >> $C
+sleep 50; W "playing, 50s with a 15s timeout"; js watch "'paused='+document.querySelector('video').paused" >> $C
+adb shell input keyevent 4; sleep 45; W "mini player, 45s"
+js watch "window.__ftPause();1"; sleep 45; W "paused, 45s"
+adb shell input keyevent 224; adb shell wm dismiss-keyguard; sleep 2; js watch "window.__ftPlay();1"; sleep 3; adb shell input keyevent 26; sleep 30; W "power button pressed"; js watch "'still playing with screen off: '+!document.querySelector('video').paused" >> $C
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
