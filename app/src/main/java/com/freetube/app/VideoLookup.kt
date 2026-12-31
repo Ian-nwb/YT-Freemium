@@ -87,7 +87,15 @@ object VideoLookup {
         asked.remove(id)
     }
 
-    private fun ask(app: Application, id: String): Answer = try {
+    private fun ask(app: Application, id: String): Answer {
+        try {
+            return askBothWays(app, id)
+        } finally {
+            stages.remove(id)
+        }
+    }
+
+    private fun askBothWays(app: Application, id: String): Answer {
         val problem = try {
             val found = DirectDownload.find(app, id)
             quickWayRefused = false
@@ -111,9 +119,7 @@ object VideoLookup {
             Log.w("VideoLookup", "Unexpected answer", e)
             null
         }
-        if (found != null) Answer.Direct(found, problem) else Answer.Ready(file, problem)
-    } finally {
-        stages.remove(id)
+        return if (found != null) Answer.Direct(found, problem) else Answer.Ready(file, problem)
     }
 
     private fun askEngine(app: Application, id: String, file: File, way: String): Boolean {
