@@ -76,6 +76,9 @@ class DownloadService : Service() {
          */
         const val FAST_ARGS = "youtube:player_client=visionos;formats=dashy;skip=hls,dash,translated_subs"
 
+        /** Only what a download needs: no web page, lists or second opinion. The puzzle remains. */
+        const val TV_ARGS = "youtube:player_client=tv_samsung;player_skip=webpage,initial_data;formats=dashy;skip=hls,dash,translated_subs"
+
         /** The slow way of [Route.FULL], also with files split into parts. */
         const val FULL_ARGS = "youtube:formats=dashy;skip=translated_subs"
 
@@ -358,60 +361,58 @@ class DownloadService : Service() {
         }
     }
 
-    /** Leaves the finished or still to be converted file in the item's folder. */
+    /** Leaves the finished file in the item's folder. */
     private fun download(job: DownloadTask, item: Item) {
         report(job, 0, "Finding the video")
-        var lookup: File? = null
-        var lookupFailed = false
-        if (item.id != null) {
-            val problem = when (val answer = VideoLookup.answer(item.id) { job.id in cancelled }) {
-                is VideoLookup.Answer.Ready -> answer.problem.also { lookup = answer.file }
-                is VideoLookup.Answer.Failed -> answer.problem.also { lookupFailed = true }
-                is VideoLookup.Answer.Direct -> downloadDirectly(job, item, item.id, answer.found) ?: return
-                VideoLookup.Answer.NotAsked -> downloadDirectly(job, item, item.id, null) ?: return
-            }
-            if (lookupFailed && DownloadErrors.isNetworkLimit(problem)) throw IOException(problem)
-            slowBecause[job.id] = DownloadErrors.explain(problem)
-        }
-        downloadWithEngine(job, item, lookup, lookupFailed)
-    }
-
-    /** Null when it worked, otherwise what went wrong. */
-    private fun downloadDirectly(job: DownloadTask, item: Item, id: String, known: DirectDownload.Found?): String? {
-        val stopped = { job.id in cancelled }
-        var found = known
-        var problem = ""
+        val id = item.id ?: return downloadWithEngine(job, item, null, false)
         // YouTube now and then refuses the file it has just pointed to. New addresses usually help, and
         // the parts that did arrive are kept.
         repeat(FRESH_ADDRESSES) {
-            try {
-                val now = found ?: DirectDownload.find(application, id)
-                found = now
-                val files = mutableListOf(now.audio to File(item.folder, "audio.part"))
-                if (!job.isAudio) {
-                    val video = now.video(job.maxHeight) ?: return "This quality isn't available directly"
-                    files += video to File(item.folder, "video.part")
+            VideoLookup.prefetch(application, YouTubeUrls.watch(id))
+            when (val answer = VideoLookup.answer(id, onStage = { report(job, 0, it) }) { job.id in cancelled }) {
+                is VideoLookup.Answer.Direct -> {
+                    answer.problem?.let { slowBecause[job.id] = DownloadErrors.explain(it) }
+                    try {
+                        return downloadDirectly(job, item, answer.found)
+                    } catch (e: Exception) {
+                        if (job.id in cancelled) throw e
+                        Log.w("DownloadService", "Direct way failed", e)
+                        slowBecause[job.id] = DownloadErrors.explain(e.message)
+                        VideoLookup.forget(id)
+                        if (e !is DirectDownload.RefusedException) return downloadWithEngine(job, item, null, false)
+                    }
                 }
-                waitForYouTube(job, now.availableAt)
-                foundAt.putIfAbsent(job.id, SystemClock.elapsedRealtime())
-                DirectDownload.fetch(files, stopped) { done, total, perSecond ->
-                    val left = if (perSecond > 0) (total - done) / perSecond else 0
-                    val speed = String.format(Locale.US, "%.1f MB/s", perSecond / 1_000_000.0)
-                    report(job, (done * 98 / total).toInt(), "Downloading • $speed" + if (left > 0) " • ${formatTime(left)} left" else "")
+                is VideoLookup.Answer.Ready -> {
+                    slowBecause[job.id] = DownloadErrors.explain(answer.problem)
+                    return downloadWithEngine(job, item, answer.file, false)
                 }
-                fetchedAt[job.id] = SystemClock.elapsedRealtime()
-                finish(job, item, now)
-                return null
-            } catch (e: Exception) {
-                if (stopped()) throw e
-                Log.w("DownloadService", "Direct way failed", e)
-                problem = e.message.orEmpty()
-                VideoLookup.forget(id)
-                if (e !is DirectDownload.RefusedException) return problem
-                found = null
+                is VideoLookup.Answer.Failed -> {
+                    if (DownloadErrors.isNetworkLimit(answer.problem)) throw IOException(answer.problem)
+                    slowBecause[job.id] = DownloadErrors.explain(answer.problem)
+                    return downloadWithEngine(job, item, null, true)
+                }
+                VideoLookup.Answer.NotAsked -> if (job.id in cancelled) throw InterruptedException()
             }
         }
-        return problem
+        downloadWithEngine(job, item, null, false)
+    }
+
+    private fun downloadDirectly(job: DownloadTask, item: Item, found: DirectDownload.Found) {
+        val files = mutableListOf(found.audio to File(item.folder, "audio.part"))
+        if (!job.isAudio) {
+            val video = found.video(job.maxHeight) ?: throw IOException("This quality isn't available directly")
+            files += video to File(item.folder, "video.part")
+        }
+        waitForYouTube(job, found.availableAt)
+        foundAt.putIfAbsent(job.id, SystemClock.elapsedRealtime())
+        report(job, 0, "Downloading")
+        DirectDownload.fetch(files, { job.id in cancelled }) { done, total, perSecond ->
+            val left = if (perSecond > 0) (total - done) / perSecond else 0
+            val speed = String.format(Locale.US, "%.1f MB/s", perSecond / 1_000_000.0)
+            report(job, (done * 98 / total).toInt(), "Downloading • $speed" + if (left > 0) " • ${formatTime(left)} left" else "")
+        }
+        fetchedAt[job.id] = SystemClock.elapsedRealtime()
+        finish(job, item, found)
     }
 
     private fun formatTime(seconds: Long) = if (seconds < 60) "${seconds}s" else "${(seconds + 59) / 60}m"
@@ -605,7 +606,7 @@ class DownloadService : Service() {
         val fetched = fetchedAt[job.id] ?: end
         fun seconds(from: Long, to: Long) = String.format(Locale.US, "%.1fs", (to - from) / 1000.0)
         return "Finding it took ${seconds(started, found)}, downloading ${seconds(found, fetched)}, " +
-            "finishing ${seconds(fetched, end)}" + (slowBecause[job.id]?.let { ". It took the slow way: $it" } ?: "")
+            "finishing ${seconds(fetched, end)}" + (slowBecause[job.id]?.let { ". It took the longer way: $it" } ?: "")
     }
 
     /** Every video is saved as soon as it is done, and one that fails doesn't stop the others. */

@@ -3,6 +3,8 @@ package com.freetube.app
 import android.app.Application
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
@@ -18,7 +20,8 @@ import java.util.concurrent.TimeoutException
 object VideoLookup {
 
     sealed interface Answer {
-        class Direct(val found: DirectDownload.Found) : Answer
+        /** [problem] says why it took yt-dlp to find it, if it did. */
+        class Direct(val found: DirectDownload.Found, val problem: String? = null) : Answer
 
         /** yt-dlp's answer, for videos the direct way can't get. */
         class Ready(val file: File, val problem: String) : Answer
@@ -31,6 +34,14 @@ object VideoLookup {
 
     private val worker = Executors.newFixedThreadPool(2) { Thread(it, "lookup").apply { isDaemon = true } }
     private val asked = ConcurrentHashMap<String, Future<Answer>>()
+
+    /** What a lookup is busy with, to show while someone waits for it. */
+    private val stages = ConcurrentHashMap<String, String>()
+
+    /** On networks where YouTube refuses the quick way, it usually keeps doing so for a while. */
+    @Volatile
+    var quickWayRefused = false
+        private set
 
     private val Answer.isFresh: Boolean
         get() = when (this) {
@@ -53,7 +64,7 @@ object VideoLookup {
     }
 
     /** Waits for a lookup that is still running, which is quicker than starting over. */
-    fun answer(id: String, giveUp: () -> Boolean): Answer {
+    fun answer(id: String, onStage: (String) -> Unit, giveUp: () -> Boolean): Answer {
         val running = asked[id] ?: return Answer.NotAsked
         while (!giveUp()) {
             try {
@@ -64,7 +75,7 @@ object VideoLookup {
                 }
                 return if (answer.isFresh) answer else Answer.NotAsked
             } catch (_: TimeoutException) {
-                // Still asking
+                onStage(stages[id] ?: "Finding the video")
             } catch (_: ExecutionException) {
                 break
             }
@@ -76,20 +87,33 @@ object VideoLookup {
         asked.remove(id)
     }
 
-    private fun ask(app: Application, id: String): Answer {
+    private fun ask(app: Application, id: String): Answer = try {
         val problem = try {
-            return Answer.Direct(DirectDownload.find(app, id))
+            val found = DirectDownload.find(app, id)
+            quickWayRefused = false
+            return Answer.Direct(found)
         } catch (e: Exception) {
             Log.w("VideoLookup", "The direct way failed: $e")
             e.message.orEmpty()
         }
-        // The last one is slow, which is all the more reason to begin before it's asked for
+        quickWayRefused = true
+        if (!FreeTubeApp.isYtDlInitialized) stages[id] = "Unpacking the tools (only after an install)"
         val file = File(File(app.cacheDir, "lookup"), "$id.json")
-        // When YouTube holds back this network, FAST would only repeat the same question
-        val ways = if (DownloadErrors.isNetworkLimit(problem)) listOf(DownloadService.FULL_ARGS)
-        else listOf(DownloadService.FAST_ARGS, DownloadService.FULL_ARGS)
-        val answered = FreeTubeApp.ensureYtDlInitialized(app) && ways.any { askEngine(app, id, file, it) }
-        return if (answered) Answer.Ready(file, problem) else Answer.Failed(problem)
+        if (!FreeTubeApp.ensureYtDlInitialized(app)) return Answer.Failed(problem)
+        stages[id] = "Taking the longer way. YouTube said: ${problem.ifBlank { "nothing" }}"
+        // TV is FULL without everything that isn't needed for a download
+        if (listOf(DownloadService.TV_ARGS, DownloadService.FULL_ARGS).none { askEngine(app, id, file, it) }) {
+            return Answer.Failed(problem)
+        }
+        val found = try {
+            DirectDownload.fromEngine(id, JSONObject(file.readText()))
+        } catch (e: JSONException) {
+            Log.w("VideoLookup", "Unexpected answer", e)
+            null
+        }
+        if (found != null) Answer.Direct(found, problem) else Answer.Ready(file, problem)
+    } finally {
+        stages.remove(id)
     }
 
     private fun askEngine(app: Application, id: String, file: File, way: String): Boolean {
@@ -109,8 +133,6 @@ object VideoLookup {
                 ?.forEach { it.delete() }
             file.writeText(json)
             Log.i("VideoLookup", "Engine's answer after ${System.currentTimeMillis() - started} ms, $way")
-            // The download itself needs a process too
-            EngineRunner.standBy(app)
             true
         } catch (e: Exception) {
             Log.w("VideoLookup", "Lookup failed: $e")

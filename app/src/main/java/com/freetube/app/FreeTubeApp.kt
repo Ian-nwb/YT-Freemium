@@ -71,7 +71,7 @@ class FreeTubeApp : Application() {
         fun prepareForDownloads(app: Application) {
             backgroundScope.launch {
                 try {
-                    ensureYtDlInitialized(app)
+                    if (ensureYtDlInitialized(app) && VideoLookup.quickWayRefused) EngineRunner.standBy(app)
                     ensureFfmpeg(app)
                 } catch (e: Exception) {
                     Log.w("FreeTubeApp", "Could not prepare the engine", e) // The download itself reports it

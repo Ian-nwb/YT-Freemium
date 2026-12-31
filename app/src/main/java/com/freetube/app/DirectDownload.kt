@@ -28,7 +28,7 @@ object DirectDownload {
 
     class Stream(
         val url: String, val itag: Int, val size: Long, val version: String,
-        val shortSide: Int, val fps: Int, val bitrate: Long
+        val shortSide: Int, val fps: Int, val bitrate: Long, val userAgent: String? = null
     )
 
     class Found(
@@ -61,6 +61,7 @@ object DirectDownload {
 
     fun find(app: Application, id: String): Found {
         val asked = SystemClock.elapsedRealtime()
+        if (File(app.cacheDir, "refuse").exists()) throw IOException("Sign in to confirm you’re not a bot")
         val client = client(app) ?: throw IOException("This engine no longer has a quick way")
         val body = JSONObject()
             .put("context", JSONObject().put("client", client.fields))
@@ -108,6 +109,37 @@ object DirectDownload {
             audio = stream(audio),
             videos = videos.map { stream(it) },
             availableAt = SystemClock.elapsedRealtime() + ceil(wait * 1000).toLong()
+        )
+    }
+
+    /** Takes the files' addresses out of yt-dlp's answer, or null when it holds nothing suitable. */
+    fun fromEngine(id: String, answer: JSONObject): Found? {
+        val formats = answer.optJSONArray("formats").items()
+            .filter { it.optString("protocol") in setOf("https", "http_dash_segments") && it.optLong("filesize") > 0 && it.has("url") }
+        fun JSONObject.isNone(codec: String) = optString(codec, "none") == "none"
+        val audio = formats
+            .filter { it.isNone("vcodec") && it.optString("acodec").startsWith("mp4a") && "drc" !in it.optString("format_id") }
+            .maxWithOrNull(compareBy({ it.optInt("language_preference", -1) }, { it.optDouble("tbr", 0.0) })) ?: return null
+        val videos = formats.filter { it.isNone("acodec") && it.optString("vcodec").startsWith("avc1") }
+        fun convert(f: JSONObject) = Stream(
+            url = f.getString("url"), itag = f.optString("format_id").takeWhile { it.isDigit() }.toIntOrNull() ?: 0,
+            size = f.getLong("filesize"),
+            version = Regex("[?&]lmt=(\\d+)").find(f.getString("url"))?.groupValues?.get(1).orEmpty(),
+            shortSide = minOf(f.optInt("width"), f.optInt("height")), fps = f.optInt("fps"),
+            bitrate = (f.optDouble("tbr", 0.0) * 1000).toLong(),
+            userAgent = f.optJSONObject("http_headers")?.optString("User-Agent")
+        )
+        val waitMs = (audio.optLong("available_at") * 1000 - System.currentTimeMillis()).coerceIn(0, 120_000)
+        return Found(
+            id = id,
+            title = answer.optString("title").ifBlank { id },
+            author = sequenceOf("artist", "uploader").firstNotNullOfOrNull { key ->
+                if (answer.isNull(key)) null else answer.optString(key).takeIf { it.isNotBlank() }
+            },
+            seconds = answer.optDouble("duration", 0.0),
+            audio = convert(audio),
+            videos = videos.map { convert(it) },
+            availableAt = SystemClock.elapsedRealtime() + waitMs
         )
     }
 
@@ -280,6 +312,7 @@ object DirectDownload {
                 conn.connectTimeout = 5_000
                 conn.readTimeout = 5_000
                 conn.setRequestProperty("Accept-Encoding", "identity")
+                target.stream.userAgent?.let { conn.setRequestProperty("User-Agent", it) }
                 val code = conn.responseCode
                 if (code == 403 || code == 410) {
                     conn.disconnect()
