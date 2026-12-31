@@ -11,7 +11,10 @@ import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
 
 class FreeTubeApp : Application() {
 
@@ -33,6 +36,16 @@ class FreeTubeApp : Application() {
 
         private val initLock = Any()
         private val updateLock = Any()
+
+        // Downloads share the engine; replacing its files must wait until none is running
+        private val engineLock = ReentrantReadWriteLock()
+
+        fun <T> whileEngineInUse(block: () -> T): T = engineLock.read(block)
+
+        fun updatedRecently(context: Context): Boolean {
+            val last = context.getSharedPreferences(PREFS_YTDL, Context.MODE_PRIVATE).getLong(KEY_LAST_UPDATE_MS, 0L)
+            return System.currentTimeMillis() - last < 30L * 60L * 1000L
+        }
 
         fun ensureYtDlInitialized(app: Application): Boolean {
             if (isYtDlInitialized) return true
@@ -67,10 +80,21 @@ class FreeTubeApp : Application() {
                     return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
                 }
                 return try {
+                    val lock = engineLock.writeLock()
+                    if (force) {
+                        lock.lock()
+                    } else if (!lock.tryLock()) {
+                        // A routine update can wait for another day; downloads should not
+                        return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+                    }
                     val status = try {
-                        YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._NIGHTLY)
-                    } catch (_: Exception) {
-                        YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE)
+                        try {
+                            YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._NIGHTLY)
+                        } catch (_: Exception) {
+                            YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE)
+                        }
+                    } finally {
+                        lock.unlock()
                     }
                     prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
                     status
@@ -88,6 +112,9 @@ class FreeTubeApp : Application() {
         super.onCreate()
         createNotificationChannels()
         appScope.launch {
+            // Unpacking and updating the download engine is heavy; let the home page load first.
+            // A download started earlier than this prepares the engine itself.
+            delay(20_000)
             if (ensureYtDlInitialized(this@FreeTubeApp)) {
                 ensureYtDlUpdated(this@FreeTubeApp, force = false)
             }

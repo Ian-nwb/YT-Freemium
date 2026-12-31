@@ -422,6 +422,13 @@
                 android:text="Hide Shorts" />
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/chipHidePosts"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Hide Posts" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/chipHideComments"
                 style="@style/Widget.Material3.Chip.Filter"
                 android:layout_width="wrap_content"
