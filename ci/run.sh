@@ -1,34 +1,32 @@
 #!/bin/bash
 set -x
-mkdir -p out
+mkdir -p out; P=com.freetube.app; C=out/checks.txt; A=com.freetube.app
+adb root; sleep 3
 adb install -r -g "$(ls app/build/outputs/apk/debug/*universal*.apk)"
-P=com.freetube.app
+adb shell settings put global hide_error_dialogs 1
+adb logcat -c
 fwd(){ PID=$(adb shell pidof $P | tr -d '\r'); adb forward tcp:9222 localabstract:webview_devtools_remote_$PID; }
 shot(){ adb exec-out screencap -p > out/$1.png; }
-js(){ node ci/cdp.mjs 9222 "$1" -e "$2"; }
-view(){ adb shell am start -a android.intent.action.VIEW -d "'$1'" $P; }
-adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed
-adb logcat -c
-C=out/checks.txt
-ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=5 -f lavfi -i sine=frequency=400 -t 120 -c:v libx264 -g 5 -pix_fmt yuv420p -b:v 20k -c:a aac -b:a 16k -movflags +faststart /tmp/t.mp4
-python3 -c "import base64;s=open('ci/seek.js').read().replace('@@B64@@',base64.b64encode(open('/tmp/t.mp4','rb').read()).decode());open('ci/seek2.js','w').write(s)"
-len(){ adb shell dumpsys media_session | grep -A40 "FreeTubeSession" | grep -iE "duration" | head -2 >> $C; }
-dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-110 | sed "s/^/$1: /" >> $C; }
-C=out/checks.txt
-adb shell settings put global hide_error_dialogs 1
-adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
-B(){ js watch "'$1: panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement" >> $C; adb shell dumpsys activity $P | grep -oE "ImageButton\{[^}]*btnMiniClose\}|FrameLayout\{[^}]*miniCard\}" | tail -1 | cut -c1-70 >> $C; }
-drag(){ # x y0 y1 steps hold
- adb shell input motionevent DOWN $1 $2; for i in $(seq 1 $4); do adb shell input motionevent MOVE $1 $(( $2 + ($3-$2)*i/$4 )); done; }
-RE2(){ view "https://youtu.be/aqz-KE-bpKQ"; sleep 2; }
-STATE(){ V=$(adb shell dumpsys activity $P | grep "miniCard" | head -1 | grep -oE "\{[a-f0-9]+ [A-Z.]+"); echo "$1: card=$V $(js watch "'panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement+' v='+new URLSearchParams(location.search).get('v')")" >> $C; }
-DBG(){ js watch "(()=>{const C='ytm-engagement-panel, bottom-sheet-container, panel-container, [role=\"dialog\"]:not(.error-screen-interstitial)';const at=(x,y)=>{const e=document.elementFromPoint(x,y);let p=[];for(let q=e;q&&p.length<7;q=q.parentElement)p.push(q.tagName.toLowerCase()+(q.getAttribute('role')?'['+q.getAttribute('role')+']':''));return x+','+y+': '+p.join('<')};return '$1 scroll='+scrollY+' rect='+__ftPlayerRect()+' covers='+[...document.querySelectorAll(C)].map(e=>{const b=e.getBoundingClientRect();return e.tagName+[b.left,b.top,b.width,b.height].map(Math.round)}).join(' ; ')+' '+at(206,275)+' '+at(206,120)+' covered='+__ftCovered(.5,275/412)})()" >> $C; }
-for k in 1 2 3 4 5 6; do adb shell input swipe 540 850 540 1350 300; sleep 2; STATE "title $k (V)"; RE2; adb shell input swipe 540 400 540 900 250; sleep 2; STATE "video $k (V)"; RE2; done
-adb shell input swipe 540 400 540 520 500; sleep 2; STATE "tiny (G)"
-adb shell input tap 540 1210; sleep 6; adb shell input swipe 540 790 540 1500 350; sleep 3; STATE "comments slid (G)"
-adb shell input swipe 540 850 540 1350 300; sleep 2; STATE "title after comments (V)"; shot 01-end
-adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
+dl(){ adb shell am start-foreground-service -n $P/.DownloadService -a $P.ACTION_DOWNLOAD --es extra_url "'$1'" --es extra_title "'$2'" --es extra_format $3 --es extra_quality 720; }
+notes(){ echo "-- notifications $1" >> $C; adb shell dumpsys notification --noredact | sed -n '/Notification List/,/mArchive\|Snoozed\|Archive/p' | grep -E "NotificationRecord.*$P|android.title=|android.text=|android.bigText=" | cut -c1-260 >> $C; }
+mkdir -p /tmp/srv; ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i "sine=frequency=440" -t 60 -c:v libx264 -pix_fmt yuv420p -b:v 300k -c:a aac -movflags +faststart "/tmp/srv/Test Clip.mp4"; sed -i 's/60000/2000000/' ci/slow.py; python3 ci/slow.py & sleep 1
+adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 15; fwd
+node ci/cdp.mjs 9222 youtube ci/eq.js >> $C
+sleep 15; adb logcat -d | grep -E "DownloadEngine|FreeTubeApp" >> $C
+adb shell cat /data/data/$P/shared_prefs/youtubedl-android.xml >> $C; adb shell ls -la /data/data/$P/no_backup/youtubedl-android/yt-dlp >> $C
+dl "http://10.0.2.2:8000/Test%20Clip.mp4" "Test Clip" mp4; sleep 2
+dl "http://10.0.2.2:8000/Test%20Clip.mp4" "Test Clip" mp3
+sleep 45; notes saved
+echo "-- files" >> $C; adb shell "ls -la '/sdcard/Music/YT Freemium' '/sdcard/Movies/YT Freemium' /sdcard/Download" >> $C 2>&1
+for k in audio video; do echo "-- $k collection" >> $C; adb shell content query --uri content://media/external/$k/media --projection _id:_display_name:relative_path:is_pending:duration:mime_type >> $C; done
+adb shell am start -n $P/.DownloadsActivity; sleep 4; shot 01-downloads
+adb shell input tap 400 700; sleep 4; shot 02-open; adb shell input keyevent BACK
+dl "http://10.0.2.2:8000/missing.mp4" "Missing video" mp4
+S=$(date +%s); dl "https://www.youtube.com/watch?v=aqz-KE-bpKQ" "Big Buck Bunny" mp3; sleep 75; notes failed
+adb shell am start -n $P/.DownloadsActivity; sleep 3; shot 03-failed; adb shell cmd statusbar expand-notifications; sleep 3; shot 04-shade; adb shell cmd statusbar collapse; sleep 1
+adb shell am start -a com.android.documentsui.LAUNCHER -n com.google.android.documentsui/com.android.documentsui.files.FilesActivity || adb shell monkey -p com.google.android.documentsui 1; sleep 5; shot 05-files
+adb logcat -d | grep -iE "freetube|DownloadService|DownloadEngine|AndroidRuntime" > out/logcat.txt
+grep -c FATAL out/logcat.txt >> $C
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
 from PIL import Image

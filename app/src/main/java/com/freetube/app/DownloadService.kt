@@ -47,7 +47,11 @@ class DownloadService : Service() {
         const val FORMAT_MP3 = "mp3"
         const val FORMAT_MP4 = "mp4"
 
+        /** Inside Music and Movies. Files from before 2.4.1 are in Download/FreeTube. */
+        const val FOLDER = "YT Freemium"
+
         private const val PROGRESS_NOTIFICATION_ID = 2001
+        private const val FAILURE_NOTIFICATION_ID = 2002
         private var resultNotificationSeq = 2100
         private val ID_SUFFIX = Regex("""\s*\[([A-Za-z0-9_-]{11})]$""")
         private const val NOTIFY_EVERY_MS = 700L
@@ -93,6 +97,8 @@ class DownloadService : Service() {
             }
             ACTION_DOWNLOAD -> {
                 val url = intent.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
+                // A retry replaces the failed attempt, so its error shouldn't stay in the notifications
+                intent.getStringExtra(EXTRA_TASK_ID)?.let { clearFailure(it) }
                 val task = DownloadTask(
                     id = UUID.randomUUID().toString(),
                     url = url,
@@ -120,8 +126,8 @@ class DownloadService : Service() {
                     try {
                         val status = FreeTubeApp.ensureYtDlUpdated(application, force = true)
                         val msg = when (status) {
-                            YoutubeDL.UpdateStatus.DONE -> "Download engine updated"
-                            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Download engine is already up to date"
+                            DownloadEngine.Update.DONE -> "Download engine updated"
+                            DownloadEngine.Update.ALREADY_CURRENT -> "Download engine is already up to date"
                             null -> "Update failed — check internet connection"
                         }
                         notifyResult("YT Freemium", msg)
@@ -144,6 +150,7 @@ class DownloadService : Service() {
         val task = DownloadTasks.find(id) ?: return
         if (task.state == DownloadTask.State.FAILED) {
             DownloadTasks.remove(id)
+            clearFailure(id)
             return
         }
         cancelled.add(id)
@@ -171,14 +178,29 @@ class DownloadService : Service() {
         stopSelf()
     }
 
-    private fun buildRequest(job: DownloadTask, tempDir: File): YoutubeDLRequest {
+    /**
+     * YouTube answers different kinds of players differently. The first one needs no puzzle solved,
+     * which otherwise takes 10 to 16 seconds on a phone; the full set covers videos it can't play.
+     */
+    private enum class Route { FAST, FULL }
+
+    private fun buildRequest(job: DownloadTask, tempDir: File, route: Route): YoutubeDLRequest {
         return YoutubeDLRequest(job.url).apply {
             if (job.isPlaylist) {
                 addOption("--yes-playlist")
                 addOption("--ignore-errors")
+                // Lets the next attempt pick up only the videos this one missed
+                addOption("--download-archive", File(tempDir, "done.txt").absolutePath)
             } else {
                 addOption("--no-playlist")
             }
+            if (route == Route.FAST) addOption("--extractor-args", "youtube:player_client=visionos")
+            // The library turns yt-dlp's cache off unless a folder is named
+            addOption("--cache-dir", File(cacheDir, "engine").absolutePath)
+            addOption("--concurrent-fragments", "4")
+            addOption("--retries", "5")
+            addOption("--fragment-retries", "5")
+            addOption("--socket-timeout", "20")
             addOption("--newline")
             addOption("--progress")
             addOption("--no-warnings")
@@ -190,7 +212,9 @@ class DownloadService : Service() {
             if (job.format == FORMAT_MP3) {
                 addOption("-x")
                 addOption("--audio-format", "mp3")
-                addOption("--audio-quality", "0")
+                addOption("-f", "bestaudio[ext=m4a]/bestaudio" + if (route == Route.FULL) "/best" else "")
+                // YouTube's audio is about 130 kbps, so more only makes converting slower
+                addOption("--audio-quality", "192K")
                 addOption("--embed-metadata")
             } else {
                 // H.264 plays on every phone. YouTube's VP9 and AV1 versions, the only ones above
@@ -202,19 +226,21 @@ class DownloadService : Service() {
                 }
                 val formatSpec = "bestvideo$limit[vcodec^=avc1]+bestaudio[ext=m4a]/" +
                     "bestvideo$limit[ext=mp4]+bestaudio[ext=m4a]/" +
-                    "bestvideo$limit+bestaudio/best$limit/best"
+                    "bestvideo$limit+bestaudio" +
+                    // Ready-made files are often only 360p, so try the full set before settling for one
+                    if (route == Route.FULL) "/best$limit/best" else ""
                 addOption("-f", formatSpec)
                 addOption("--merge-output-format", "mp4")
             }
         }
     }
 
-    private fun executeDownload(job: DownloadTask, tempDir: File) {
+    private fun executeDownload(job: DownloadTask, tempDir: File, route: Route) {
         val progress = DownloadProgress(hasSeparateAudio = job.format == FORMAT_MP4)
         report(job, 0, "Starting")
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
-            YoutubeDL.getInstance().execute(buildRequest(job, tempDir), job.id) { _, eta, line ->
+            YoutubeDL.getInstance().execute(buildRequest(job, tempDir, route), job.id) { _, eta, line ->
                 progress.read(line, eta)?.let { report(job, it.percent, it.detail) }
             }
         }
@@ -226,20 +252,34 @@ class DownloadService : Service() {
         }
 
     private fun downloadWithRetry(job: DownloadTask, tempDir: File) {
-        try {
-            executeDownload(job, tempDir)
-        } catch (firstErr: Exception) {
-            if (job.id in cancelled) throw firstErr
-            // One private or deleted video fails the whole playlist run, but the rest did download
-            if (job.isPlaylist && finishedFiles(job, tempDir).isNotEmpty()) return
-            Log.w("DownloadService", "First attempt failed, updating yt-dlp and retrying", firstErr)
-            tempDir.listFiles()?.forEach { it.deleteRecursively() }
-            // The update waits for the other downloads, so skip it when one was just done
-            if (!FreeTubeApp.updatedRecently(application)) {
-                report(job, -1, "Updating the download engine")
-                FreeTubeApp.ensureYtDlUpdated(application, force = true) ?: throw firstErr
+        if (attempt(job, tempDir, Route.FAST) == null) return
+        val error = attempt(job, tempDir, Route.FULL) ?: return
+        // The update waits for the other downloads, so skip it when one was just done or can't help
+        if (!DownloadErrors.isNetworkLimit(error.message) && !FreeTubeApp.updatedRecently(application)) {
+            report(job, -1, "Updating the download engine")
+            if (FreeTubeApp.ensureYtDlUpdated(application, force = true) == DownloadEngine.Update.DONE) {
+                attempt(job, tempDir, Route.FULL)?.let { throw it }
+                return
             }
-            executeDownload(job, tempDir)
+        }
+        throw error
+    }
+
+    /** Null when it worked. Throws right away when no other attempt could work either. */
+    private fun attempt(job: DownloadTask, tempDir: File, route: Route): Exception? = try {
+        executeDownload(job, tempDir, route)
+        null
+    } catch (e: Exception) {
+        when {
+            job.id in cancelled -> throw e
+            // One private or deleted video fails the whole playlist run, but the rest did download
+            job.isPlaylist && finishedFiles(job, tempDir).isNotEmpty() -> if (route == Route.FULL) null else e
+            DownloadErrors.isPermanent(e.message) -> throw e
+            else -> {
+                Log.w("DownloadService", "$route attempt failed", e)
+                tempDir.listFiles()?.forEach { it.deleteRecursively() }
+                e
+            }
         }
     }
 
@@ -260,8 +300,8 @@ class DownloadService : Service() {
             return
         }
 
-        // First run: auto-update yt-dlp so we never hit YouTube's >90-day stale extractor error
-        if (!FreeTubeApp.hasUpdatedYtDl(application)) {
+        // Only for builds without an engine of their own, which start with a very old one
+        if (DownloadEngine.installedVersion(application) == null) {
             report(job, -1, "Updating the download engine (first time only)")
             FreeTubeApp.ensureYtDlUpdated(application, force = false)
         }
@@ -289,9 +329,9 @@ class DownloadService : Service() {
             }
 
             val summary = if (savedCount == 1) {
-                "Downloads/FreeTube/$lastSavedName"
+                "$lastSavedName is in ${folderFor(targetExt)}"
             } else {
-                "$savedCount files saved to Downloads/FreeTube/"
+                "$savedCount files are in ${folderFor(targetExt)}"
             }
             DownloadTasks.remove(job.id)
             notifyResult("$label saved", summary)
@@ -299,7 +339,7 @@ class DownloadService : Service() {
         } catch (e: Exception) {
             if (job.id in cancelled) return
             Log.e("DownloadService", "Download error", e)
-            fail(job, cleanErrorMessage(e.message))
+            fail(job, DownloadErrors.explain(e.message))
         } finally {
             tempDir.deleteRecursively()
         }
@@ -310,17 +350,20 @@ class DownloadService : Service() {
         DownloadTasks.change(job.id) {
             it.copy(state = DownloadTask.State.FAILED, percent = -1, detail = reason)
         }
-        notifyResult("${job.label} download failed", "${job.title}: $reason")
+        notificationManager.notify(
+            job.id,
+            FAILURE_NOTIFICATION_ID,
+            resultNotification("Couldn't download ${job.title}", reason)
+        )
         statusListener?.invoke("Download failed: $reason")
     }
 
-    private fun cleanErrorMessage(raw: String?): String {
-        if (raw.isNullOrBlank()) return "Download failed"
-        val errorLine = raw.lines()
-            .firstOrNull { it.trim().startsWith("ERROR:", ignoreCase = true) }
-            ?: raw.lines().lastOrNull { it.isNotBlank() && !it.trim().startsWith("WARNING:", ignoreCase = true) }
-            ?: raw
-        return errorLine.trim().removePrefix("ERROR:").trim().take(160)
+    private fun clearFailure(taskId: String) = notificationManager.cancel(taskId, FAILURE_NOTIFICATION_ID)
+
+    // The standard folders, which music players, galleries and every file manager look in
+    private fun folderFor(ext: String): String {
+        val base = if (ext == "mp3") Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
+        return "$base/$FOLDER"
     }
 
     private fun saveToDownloads(sourceFile: File, cleanName: String, ext: String): String {
@@ -328,13 +371,15 @@ class DownloadService : Service() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/FreeTube")
-                put(MediaStore.Downloads.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, cleanName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, folderFor(ext))
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val resolver = contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            val collection = if (ext == "mp3") MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val uri = resolver.insert(collection, values)
                 ?: throw IllegalStateException("Could not create MediaStore entry")
 
             try {
@@ -348,17 +393,14 @@ class DownloadService : Service() {
             }
 
             values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
             // Android renames duplicates, e.g. "Song (1).mp3"
-            return resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+            return resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: cleanName
         } else {
             @Suppress("DEPRECATION")
-            val downloadsDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "FreeTube"
-            ).apply { mkdirs() }
+            val downloadsDir = File(Environment.getExternalStorageDirectory(), folderFor(ext)).apply { mkdirs() }
             val destFile = File(downloadsDir, cleanName)
             sourceFile.copyTo(destFile, overwrite = true)
             MediaScannerConnection.scanFile(this, arrayOf(destFile.absolutePath), arrayOf(mimeType), null)
@@ -421,16 +463,18 @@ class DownloadService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun notifyResult(title: String, message: String) {
-        val notification = NotificationCompat.Builder(this, FreeTubeApp.CHANNEL_DOWNLOAD)
+    private fun notifyResult(title: String, message: String) =
+        notificationManager.notify(resultNotificationSeq++, resultNotification(title, message))
+
+    private fun resultNotification(title: String, message: String): Notification =
+        NotificationCompat.Builder(this, FreeTubeApp.CHANNEL_DOWNLOAD)
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle(title)
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openDownloads())
             .setAutoCancel(true)
             .build()
-        notificationManager.notify(resultNotificationSeq++, notification)
-    }
 
     override fun onDestroy() {
         super.onDestroy()

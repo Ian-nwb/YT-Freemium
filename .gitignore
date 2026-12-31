@@ -1,4 +1,7 @@
 *.iml
+# Added by scripts/fetch-engine.sh
+app/src/main/res/raw/ytdlp
+app/src/main/assets/engine_version.txt
 .gradle/
 .idea/
 local.properties

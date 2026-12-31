@@ -786,11 +786,7 @@ class PlaybackBridge(
 
                 // Web Audio Equalizer + Volume Boost (Bypass Volume)
                 let ftAudioCtx = null;
-                let ftBass = null;
-                let ftMid = null;
-                let ftTreble = null;
-                let ftGain = null;
-                let ftLimiter = null;
+                let ftFx = null;
 
                 const EQ_PRESETS = {
                     flat:  [0, 0, 0],
@@ -798,6 +794,64 @@ class PlaybackBridge(
                     vocal: [-2, 5, 2],
                     rock:  [5, -1, 5],
                     soft:  [-3, 1, -4]
+                };
+
+                // Boosted sound can pass full volume, and cutting off those peaks is what crackled. So the
+                // signal is turned down first, loud passages are eased back by the limiter, and whatever
+                // still peaks is rounded off instead of cut.
+                window.__ftBuildFx = function(ctx) {
+                    const filter = function(type, hz) {
+                        const f = ctx.createBiquadFilter();
+                        f.type = type;
+                        f.frequency.value = hz;
+                        return f;
+                    };
+                    const fx = {
+                        pre: ctx.createGain(),
+                        bass: filter('lowshelf', 120),
+                        mid: filter('peaking', 1000),
+                        treble: filter('highshelf', 6000),
+                        gain: ctx.createGain()
+                    };
+                    fx.mid.Q.value = 1.0;
+
+                    const limiter = ctx.createDynamicsCompressor();
+                    limiter.threshold.value = -9;
+                    limiter.knee.value = 9;
+                    limiter.ratio.value = 14;
+                    limiter.attack.value = 0.002;
+                    limiter.release.value = 0.2;
+                    // The limiter adds its own make-up volume; take that back out
+                    const trim = ctx.createGain();
+                    trim.gain.value = 0.62;
+
+                    const soft = ctx.createWaveShaper();
+                    const curve = new Float32Array(4097);
+                    for (let i = 0; i < curve.length; i++) {
+                        const x = (i / 2048) - 1;
+                        const a = Math.abs(x);
+                        const y = a < 0.7 ? a : 0.7 + 0.28 * Math.tanh((a - 0.7) / 0.28);
+                        curve[i] = x < 0 ? -y : y;
+                    }
+                    soft.curve = curve;
+
+                    [fx.pre, fx.bass, fx.mid, fx.treble, fx.gain, limiter, trim, soft, ctx.destination]
+                        .reduce(function(from, to) { from.connect(to); return to; });
+                    return fx;
+                };
+                window.__ftSetFx = function(fx, gains, boost, at) {
+                    const loudest = Math.max(0, gains[0], gains[1], gains[2]);
+                    const values = [
+                        [fx.pre.gain, Math.pow(10, -loudest * 0.7 / 20)],
+                        [fx.bass.gain, gains[0]], [fx.mid.gain, gains[1]], [fx.treble.gain, gains[2]],
+                        [fx.gain.gain, boost]
+                    ];
+                    // Sliding to a new value avoids the click of a sudden jump
+                    values.forEach(function(v) {
+                        if (v[0].__ftTarget === v[1]) return;
+                        v[0].__ftTarget = v[1];
+                        if (at === undefined) v[0].value = v[1]; else v[0].setTargetAtTime(v[1], at, 0.04);
+                    });
                 };
 
                 function ensureAudioGraph(v) {
@@ -810,39 +864,14 @@ class PlaybackBridge(
                         const AudioCtx = window.AudioContext || window.webkitAudioContext;
                         if (!AudioCtx) return false;
                         if (!ftAudioCtx) {
-                            ftAudioCtx = new AudioCtx();
-                            ftBass = ftAudioCtx.createBiquadFilter();
-                            ftBass.type = 'lowshelf';
-                            ftBass.frequency.value = 120;
-
-                            ftMid = ftAudioCtx.createBiquadFilter();
-                            ftMid.type = 'peaking';
-                            ftMid.frequency.value = 1000;
-                            ftMid.Q.value = 1.0;
-
-                            ftTreble = ftAudioCtx.createBiquadFilter();
-                            ftTreble.type = 'highshelf';
-                            ftTreble.frequency.value = 6000;
-
-                            ftGain = ftAudioCtx.createGain();
-                            ftGain.gain.value = 1.0;
-
-                            ftLimiter = ftAudioCtx.createDynamicsCompressor();
-                            ftLimiter.threshold.value = -2;
-                            ftLimiter.knee.value = 6;
-                            ftLimiter.ratio.value = 12;
-                            ftLimiter.attack.value = 0.003;
-                            ftLimiter.release.value = 0.15;
-
-                            ftBass.connect(ftMid);
-                            ftMid.connect(ftTreble);
-                            ftTreble.connect(ftGain);
-                            ftGain.connect(ftLimiter);
-                            ftLimiter.connect(ftAudioCtx.destination);
+                            // The default asks for the smallest buffer, which runs dry on a busy phone
+                            // and crackles. A tenth of a second is safe and still in sync with the picture.
+                            ftAudioCtx = new AudioCtx({ latencyHint: 0.1 });
+                            ftFx = window.__ftBuildFx(ftAudioCtx);
                         }
                         if (!v.__ftSourceNode) {
                             v.__ftSourceNode = ftAudioCtx.createMediaElementSource(v);
-                            v.__ftSourceNode.connect(ftBass);
+                            v.__ftSourceNode.connect(ftFx.pre);
                         }
                         if (ftAudioCtx.state === 'suspended') {
                             ftAudioCtx.resume().catch(function(){});
@@ -857,11 +886,8 @@ class PlaybackBridge(
                     const v = document.querySelector('video');
                     if (!v) return;
                     if (!window.__ftAudioFxEnabled) {
-                        if (ftAudioCtx && ftBass && ftMid && ftTreble && ftGain) {
-                            ftBass.gain.value = 0;
-                            ftMid.gain.value = 0;
-                            ftTreble.gain.value = 0;
-                            ftGain.gain.value = 1.0;
+                        if (ftAudioCtx && ftFx) {
+                            window.__ftSetFx(ftFx, EQ_PRESETS.flat, 1.0, ftAudioCtx.currentTime);
                             if (ftAudioCtx.state === 'suspended' && !v.paused) {
                                 ftAudioCtx.resume().catch(function(){});
                             }
@@ -870,11 +896,8 @@ class PlaybackBridge(
                     }
                     if (!ensureAudioGraph(v)) return;
                     const gains = EQ_PRESETS[window.__ftEqPreset] || EQ_PRESETS.flat;
-                    ftBass.gain.value = gains[0];
-                    ftMid.gain.value = gains[1];
-                    ftTreble.gain.value = gains[2];
                     const boost = Math.max(1.0, Math.min(2.5, Number(window.__ftVolumeBoost) || 1.0));
-                    ftGain.gain.value = boost;
+                    window.__ftSetFx(ftFx, gains, boost, ftAudioCtx.currentTime);
                 }
 
                 let lastFullscreen = false;
