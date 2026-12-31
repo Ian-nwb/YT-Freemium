@@ -101,6 +101,7 @@ class BackgroundWebView @JvmOverloads constructor(
             fullscreenOnRelease = false
             pulling = false
         }
+        if (event.actionMasked != MotionEvent.ACTION_MOVE) android.util.Log.d("FTDBG", "touch ${event.actionMasked} y=${event.y} raw=${event.rawY} can=$canPullDownMinimize cov=$pageCovered scroll=$scrollY bottom=$playerBottomPx pulling=$pulling")
         if (pulling) return continuePull(event)
 
         if (canPullDownMinimize && pullListener != null) {
@@ -180,6 +181,7 @@ class BackgroundWebView @JvmOverloads constructor(
         touchTime = touch
         val js = "!!(window.__ftCovered && window.__ftCovered(${event.x / width}, ${event.y / width}));"
         evaluateJavascript(js) { covered ->
+            android.util.Log.d("FTDBG", "area covered=$covered")
             if (touchTime == touch && covered == "true") trackingPull = false
         }
     }
