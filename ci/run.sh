@@ -7,6 +7,7 @@ fwd(){ PID=$(adb shell pidof $P | tr -d '\r'); adb forward tcp:9222 localabstrac
 shot(){ adb exec-out screencap -p > out/$1.png; }
 js(){ node ci/cdp.mjs 9222 "$1" -e "$2"; }
 view(){ adb shell am start -a android.intent.action.VIEW -d "'$1'" $P; }
+adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity
 sleep 2; shot 00-early; sleep 15; fwd
@@ -31,7 +32,7 @@ adb shell input swipe 300 480 -10 700 400; sleep 2; shot 06-mini-stash
 adb shell input tap 30 650; sleep 2; shot 07-unstash
 adb shell input keyevent 3; sleep 12; shot 08-pip-from-mini; LOG pip-from-mini
 adb shell am start -n $P/.MainActivity; sleep 8; shot 09-back-mini; LOG back
-adb shell input tap 300 500; sleep 3; shot 10-expanded; LOG expanded
+adb shell input tap 300 540; sleep 3; shot 10-expanded; LOG expanded
 adb shell input tap 960 2250; sleep 3; shot 11-sheet; adb shell input keyevent 4; sleep 1
 adb shell input keyevent 3; sleep 12; shot 12-pip-from-watch; LOG pip-from-watch
 adb shell am start -n $P/.MainActivity; sleep 8; LOG back2

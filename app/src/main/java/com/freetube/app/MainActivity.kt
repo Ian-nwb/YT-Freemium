@@ -1262,6 +1262,8 @@ class MainActivity : AppCompatActivity() {
             fullscreenContainer.translationX = 0f
             fullscreenContainer.translationY = 0f
             mini.leaveWindow()
+            // Coming back while still sideways goes straight back to fullscreen
+            if (playerState == PlayerState.EXPANDED && customView == null) enterFullscreenByRotation()
         }
         webView.keepActive = isPlaying
         updateFloatingControlsVisibility()
