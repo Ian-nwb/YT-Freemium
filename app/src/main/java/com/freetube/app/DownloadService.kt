@@ -273,7 +273,8 @@ class DownloadService : Service() {
             }
             // The library turns yt-dlp's cache off unless a folder is named
             addOption("--cache-dir", File(cacheDir, "engine").absolutePath)
-            addOption("--concurrent-fragments", "8")
+            // Fewer at once while a video plays, so the download doesn't take its bandwidth
+            addOption("--concurrent-fragments", if (PlaybackService.isPlayingNow) "2" else "8")
             // Without this, a missing part would leave a hole in the file
             addOption("--abort-on-unavailable-fragments")
             addOption("--retries", "5")

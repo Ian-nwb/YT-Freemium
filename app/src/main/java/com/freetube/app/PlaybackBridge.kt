@@ -396,7 +396,7 @@ class PlaybackBridge(
                     try {
                         if (qualityCode === 'auto') {
                             if (typeof player.setPlaybackQualityRange === 'function') {
-                                player.setPlaybackQualityRange('auto', 'highres');
+                                player.setPlaybackQualityRange('auto', 'auto');
                             }
                         } else {
                             if (typeof player.setPlaybackQualityRange === 'function') {
@@ -558,6 +558,7 @@ class PlaybackBridge(
                 }
 
                 let lastQualityKey = '';
+                let qualityLimited = false;
                 let lastCssKey = '';
                 let cssAge = 0;
                 let lastSpeedKey = '';
@@ -624,13 +625,20 @@ class PlaybackBridge(
                         releaseModeMute(v);
                     }
 
-                    // Only change player quality when mode/quality/URL changes and never during an ad
+                    // Setting the quality makes YouTube drop what it has already loaded, so do it once per
+                    // video. The address is no guide: opening the comments changes it too. On Auto,
+                    // YouTube is left alone unless a limit has to be lifted.
                     if (player && !isAd) {
-                        const qKey = mode + '|' + desiredQuality + '|' + location.href;
+                        const id = new URLSearchParams(location.search).get('v') || location.pathname;
+                        const qKey = desiredQuality + '|' + id;
                         if (qKey !== lastQualityKey) {
                             lastQualityKey = qKey;
-                            if (desiredQuality !== 'auto' || mode === 'normal') {
+                            if (desiredQuality !== 'auto') {
+                                qualityLimited = true;
                                 setPlayerQuality(player, desiredQuality);
+                            } else if (qualityLimited) {
+                                qualityLimited = false;
+                                setPlayerQuality(player, 'auto');
                             }
                         }
                     }
