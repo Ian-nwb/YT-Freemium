@@ -10,9 +10,17 @@ say(){ echo "== $*" >> $C; }
 END='(()=>{const v=document.querySelector("video");v.currentTime=v.duration-6;return "to the end"})()'
 adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 25; adb shell am force-stop com.google.android.apps.nexuslauncher
 open(){ adb shell am start -a android.intent.action.VIEW -d "https://youtu.be/dQw4w9WgXcQ" $P >/dev/null; sleep 14; adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof $P | tr -d '\r'); }
-say "1 player open"; open; shot 01; js "$S"; js "$END"; for i in 1 2 3 4 5 6 7; do sleep 4; js "$S"; [ $i = 3 ] && shot 02; done; shot 03
-say "2 mini player"; open; js "$S"; adb shell input swipe 540 250 540 1300 400; sleep 3; shot 04; js "$END"; for i in 1 2 3 4 5 6 7; do sleep 4; js "$S"; done; shot 05
-say "3 screen off"; open; js "$S"; js "$END"; adb shell input keyevent SLEEP; for i in 1 2 3 4 5 6 7; do sleep 4; js "$S"; done; adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard; sleep 2; shot 06
+
+D='(()=>{const out=[];const e=[...document.querySelectorAll("ytm-engagement-panel, bottom-sheet-container, panel-container, [role=dialog]")].filter(x=>x.offsetHeight>80);for(const p of e){const b=p.getBoundingClientRect();out.push("PANEL "+p.tagName+"."+p.className+" "+[b.left,b.top,b.width,b.height].map(Math.round)+" pos="+getComputedStyle(p).position+" parent="+p.parentElement.tagName+"."+p.parentElement.className);const walk=(n,d)=>{if(d>9)return;const r=n.getBoundingClientRect();const c=getComputedStyle(n);out.push(" ".repeat(d)+n.tagName+"."+String(n.className).slice(0,60)+" "+[r.top,r.height].map(Math.round)+(n.scrollHeight>n.clientHeight+5&&/auto|scroll/.test(c.overflowY)?" SCROLL "+n.scrollTop:"")+(n.tagName=="BUTTON"?" aria="+n.getAttribute("aria-label"):"")+(c.touchAction!="auto"?" ta="+c.touchAction:""));if(out.length<70)[...n.children].filter(k=>k.offsetHeight>0).slice(0,4).forEach(k=>walk(k,d+1))};walk(p,1)}return location.href+" hist="+history.length+" st="+JSON.stringify(history.state||{}).slice(0,150)+"\n"+out.join("\n")})()'
+Q='(()=>{return location.hash+" panels="+[...document.querySelectorAll("ytm-engagement-panel, bottom-sheet-container, panel-container, [role=dialog]")].filter(x=>x.offsetHeight>80).map(x=>x.tagName+"@"+Math.round(x.getBoundingClientRect().top)+"h"+Math.round(x.getBoundingClientRect().height)).join(",")+" scrollY="+scrollY})()'
+say "comments"; open; adb shell input tap 540 1130; sleep 5; shot 01; js "$D"
+adb shell input swipe 540 800 540 1900 350; sleep 2; js "$Q"; shot 02
+adb shell input swipe 540 1300 540 2100 350; sleep 2; js "$Q"; shot 03
+say "description"; open; js "$Q"; adb shell input tap 400 790; sleep 5; shot 04; js "$D"
+adb shell input swipe 540 800 540 1900 350; sleep 2; js "$Q"; shot 05
+adb shell input swipe 540 1300 540 2100 350; sleep 2; js "$Q"
+say "autoplay with comments open"; open; js "$Q"; adb shell input tap 540 1130; sleep 4; js "$Q"; js "$END"; for i in 1 2 3 4 5 6; do sleep 4; js "$S"; done; shot 06
+say "autoplay scrolled down"; open; adb shell input swipe 540 2000 540 700 200; sleep 2; js "$Q"; js "$END"; for i in 1 2 3 4 5 6; do sleep 4; js "$S"; done
 adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob
