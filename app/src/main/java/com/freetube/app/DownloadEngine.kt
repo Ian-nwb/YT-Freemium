@@ -140,6 +140,7 @@ object DownloadErrors {
         val line = raw.lines().lastOrNull { it.trim().startsWith("ERROR:", ignoreCase = true) }
             ?: raw.lines().lastOrNull { it.isNotBlank() && !it.trim().startsWith("WARNING:", ignoreCase = true) }
             ?: raw
-        return line.trim().removePrefix("ERROR:").trim().take(200)
+        // Drops the technical "[youtube] dQw4w9WgXcQ:" in front of the actual message
+        return line.trim().removePrefix("ERROR:").trim().replace(Regex("""^\[[^\]]+\] [^:]+: """), "").take(200)
     }
 }

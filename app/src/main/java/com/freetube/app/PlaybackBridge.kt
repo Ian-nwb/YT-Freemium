@@ -821,9 +821,8 @@ class PlaybackBridge(
                     limiter.ratio.value = 14;
                     limiter.attack.value = 0.002;
                     limiter.release.value = 0.2;
-                    // The limiter adds its own make-up volume; take that back out
-                    const trim = ctx.createGain();
-                    trim.gain.value = 0.62;
+                    // The limiter adds its own make-up volume; __ftSetFx sets how much of it stays
+                    const trim = fx.trim = ctx.createGain();
 
                     const soft = ctx.createWaveShaper();
                     const curve = new Float32Array(4097);
@@ -844,7 +843,9 @@ class PlaybackBridge(
                     const values = [
                         [fx.pre.gain, Math.pow(10, -loudest * 0.7 / 20)],
                         [fx.bass.gain, gains[0]], [fx.mid.gain, gains[1]], [fx.treble.gain, gains[2]],
-                        [fx.gain.gain, boost]
+                        [fx.gain.gain, boost],
+                        // Even out with the original volume, or fill the room the limiter made
+                        [fx.trim.gain, loudest > 0 || boost > 1 ? 0.95 : 0.7]
                     ];
                     // Sliding to a new value avoids the click of a sudden jump
                     values.forEach(function(v) {
