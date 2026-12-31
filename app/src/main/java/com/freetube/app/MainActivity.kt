@@ -1,5 +1,8 @@
 package com.freetube.app
 
+import androidx.core.view.doOnNextLayout
+import kotlin.math.hypot
+import android.view.ViewConfiguration
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
@@ -140,6 +143,10 @@ class MainActivity : AppCompatActivity() {
     private var playerWarm = false
     private var lastOpenedId: String? = null
     private var miniOnLeft = false
+
+    /** Where the user put the floating button: which side, and how far down from 0 to 1. Below 0 is unmoved. */
+    private var buttonOnLeft = false
+    private var buttonY = -1f
     private var fullscreenByRotation = false
     private var holdPortrait = false
     private var videoWidth = 16
@@ -847,7 +854,10 @@ class MainActivity : AppCompatActivity() {
         )
         rootContainer.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) {
-                rootContainer.post { if (isInPictureInPictureMode) fitPip() else mini.relayout() }
+                rootContainer.post {
+                    if (isInPictureInPictureMode) fitPip() else mini.relayout()
+                    updateFloatingControlsVisibility()
+                }
             }
         }
         btnMiniPlayPause.setOnClickListener {
@@ -941,6 +951,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** About three times faster than loading the page again. Falls back to that if it doesn't work. */
+    /** False when nothing is queued. */
+    private fun playNextInQueue(): Boolean {
+        val item = PlayQueue.takeFirst() ?: return false
+        playFromQueue(item)
+        return true
+    }
+
+    /** Changes the video without changing how the player is shown: open, mini, or in the background. */
+    private fun playFromQueue(item: PlayQueue.Item) {
+        val running = playerState == PlayerState.EXPANDED || playerState == PlayerState.MINI
+        if (!running || !playerWarm) {
+            playVideo(item.url, item.title)
+            return
+        }
+        currentUrl = item.url
+        currentTitle = item.title
+        videoWidth = 16
+        videoHeight = 9
+        updateMiniPlayerUi()
+        openInLoadedPage(item.url, item.id)
+    }
+
+    private fun addToQueue(url: String, title: String, first: Boolean) {
+        val id = extractVideoId(url) ?: return
+        PlayQueue.add(PlayQueue.Item(id, title), first)
+        Toast.makeText(this, if (first) "Playing next" else "Added to queue (${PlayQueue.size})", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showQueue() = QueueSheet(this) { playFromQueue(it) }.show()
+
     private fun openInLoadedPage(url: String, id: String) {
         val uri = Uri.parse(url)
         val path = JSONObject.quote("${uri.encodedPath}?${uri.encodedQuery}")
@@ -1109,6 +1149,7 @@ class MainActivity : AppCompatActivity() {
                 marginStart = dpToPx(16)
                 topMargin = dpToPx(8)
                 bottomMargin = dpToPx(margin)
+                if (buttonY >= 0f) placeMovedButton(this)
             }
             fabDownload.show()
             updateModeBadge()
@@ -1181,6 +1222,8 @@ class MainActivity : AppCompatActivity() {
                         PlaybackService.clearSleepAtTrackEnd()
                         applyConfigToWebView()
                         updateFloatingControlsVisibility()
+                    } else if (playerState != PlayerState.HIDDEN && playerState != PlayerState.SHORTS) {
+                        playNextInQueue()
                     }
                 }
             },
@@ -1220,7 +1263,15 @@ class MainActivity : AppCompatActivity() {
                     if (!isInPictureInPictureMode) Toast.makeText(this, "Skipped $what", Toast.LENGTH_SHORT).show()
                 }
             },
-            onCovered = { covered -> webView.pageCovered = covered }
+            onCovered = { covered -> webView.pageCovered = covered },
+            onVideoHeld = { url, title ->
+                runOnUiThread {
+                    val link = YouTubeUrls.normalize(url) ?: return@runOnUiThread
+                    if (playerState != PlayerState.EXPANDED) return@runOnUiThread
+                    webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    showVideoMenu(link, title)
+                }
+            }
         )
         webView.addJavascriptInterface(bridge, PlaybackBridge.BRIDGE_NAME)
 
@@ -1455,15 +1506,17 @@ class MainActivity : AppCompatActivity() {
     private fun showVideoMenu(url: String, title: String) {
         val name = title.ifBlank { "YouTube video" }
         VideoLookup.prefetch(application, url)
-        val actions = arrayOf("Play", "Download M4A (fastest)", "Download MP3", "Download MP4 (720p)", "Share")
+        val actions = arrayOf("Play", "Play next", "Add to queue", "Download M4A (fastest)", "Download MP3", "Download MP4 (720p)", "Share")
         MaterialAlertDialogBuilder(this)
             .setTitle(name)
             .setItems(actions) { _, which ->
                 when (which) {
                     0 -> playVideo(url)
-                    1 -> startDownload(url, name, DownloadService.FORMAT_M4A, "best", false)
-                    2 -> startDownload(url, name, DownloadService.FORMAT_MP3, "best", false)
-                    3 -> startDownload(url, name, DownloadService.FORMAT_MP4, "720", false)
+                    1 -> addToQueue(url, name, first = true)
+                    2 -> addToQueue(url, name, first = false)
+                    3 -> startDownload(url, name, DownloadService.FORMAT_M4A, "best", false)
+                    4 -> startDownload(url, name, DownloadService.FORMAT_MP3, "best", false)
+                    5 -> startDownload(url, name, DownloadService.FORMAT_MP4, "720", false)
                     else -> launchAway(
                         Intent.createChooser(
                             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null
@@ -1612,7 +1665,84 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupControls() {
         fabDownload.setOnClickListener { showOptionsSheet() }
+        makeButtonMovable()
         tvModeBadge.setOnClickListener { showOptionsSheet() }
+    }
+
+    /** How far down the button may go: to the top of the tab bar, or of the screen's edge without one. */
+    private fun buttonTravel(): Float {
+        val bar = if (playerState == PlayerState.EXPANDED) 0 else resources.getDimensionPixelSize(R.dimen.nav_height)
+        val height = rootContainer.height - rootContainer.paddingTop - rootContainer.paddingBottom
+        return (height - bar - fabDownload.height - dpToPx(16)).toFloat().coerceAtLeast(1f)
+    }
+
+    /** Puts the button where the user left it, but never on top of the floating mini player. */
+    private fun placeMovedButton(params: FrameLayout.LayoutParams) {
+        params.gravity = Gravity.TOP or if (buttonOnLeft) Gravity.START else Gravity.END
+        var top = dpToPx(8) + buttonY * buttonTravel()
+        if (playerState == PlayerState.MINI && buttonOnLeft == miniOnLeft) {
+            val card = mini.dockFrame.apply { offset(0f, -rootContainer.paddingTop.toFloat()) }
+            val gap = dpToPx(12)
+            if (top + fabDownload.height + gap > card.top && top < card.bottom + gap) {
+                val above = card.top - gap - fabDownload.height
+                top = if (above >= dpToPx(8)) above else card.bottom + gap
+            }
+        }
+        params.topMargin = top.roundToInt()
+        params.bottomMargin = 0
+    }
+
+    /** Drag the button anywhere; it settles at the nearest side and stays there from then on. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun makeButtonMovable() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        buttonOnLeft = prefs.getBoolean("button_left", false)
+        buttonY = prefs.getFloat("button_y", -1f)
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var dragging = false
+        fabDownload.setOnTouchListener { button, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    dragging = false
+                    button.animate().cancel()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!dragging && hypot(dx, dy) > slop) {
+                        dragging = true
+                        button.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        // This is a move now, not a tap
+                        val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                        button.onTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    if (dragging) {
+                        button.translationX = dx
+                        button.translationY = dy
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    val fromX = button.x
+                    val fromY = button.y
+                    buttonOnLeft = fromX + button.width / 2f < rootContainer.width / 2f
+                    buttonY = ((fromY - rootContainer.paddingTop - dpToPx(8)) / buttonTravel()).coerceIn(0f, 1f)
+                    prefs.edit().putBoolean("button_left", buttonOnLeft).putFloat("button_y", buttonY).apply()
+                    updateFloatingControlsVisibility()
+                    // Glide to its new place from where the finger let go
+                    button.doOnNextLayout {
+                        it.translationX = fromX - it.left
+                        it.translationY = fromY - it.top
+                        it.animate().translationX(0f).translationY(0f).setDuration(180).start()
+                    }
+                }
+            }
+            dragging
+        }
     }
 
     private fun showOptionsSheet() {
@@ -2075,6 +2205,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 9. Offline Library & Engine Update
+        view.findViewById<MaterialButton>(R.id.btnOpenQueue).apply {
+            text = if (PlayQueue.size == 0) "Queue" else "Queue (${PlayQueue.size})"
+            setOnClickListener {
+                dialog.dismiss()
+                showQueue()
+            }
+        }
+
         btnOpenLibrary.setOnClickListener {
             dialog.dismiss()
             openDownloads()
@@ -2156,7 +2294,7 @@ class MainActivity : AppCompatActivity() {
                         webView.evaluateJavascript("window.__ftToggle && window.__ftToggle();", null)
                     }
                     PlaybackService.ACTION_NEXT ->
-                        webView.evaluateJavascript("window.__ftNext && window.__ftNext();", null)
+                        if (!playNextInQueue()) webView.evaluateJavascript("window.__ftNext && window.__ftNext();", null)
                     PlaybackService.ACTION_PREV ->
                         webView.evaluateJavascript("window.__ftPrev && window.__ftPrev();", null)
                     PlaybackService.ACTION_REWIND_10 ->

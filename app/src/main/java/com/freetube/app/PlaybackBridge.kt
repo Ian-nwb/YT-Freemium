@@ -24,7 +24,8 @@ class PlaybackBridge(
     private val onOpenBrowse: (url: String) -> Unit,
     private val canAutoResume: () -> Boolean,
     private val onSegmentSkipped: (category: String) -> Unit,
-    private val onCovered: (covered: Boolean) -> Unit
+    private val onCovered: (covered: Boolean) -> Unit,
+    private val onVideoHeld: (url: String, title: String) -> Unit
 ) {
 
     @JavascriptInterface
@@ -80,6 +81,12 @@ class PlaybackBridge(
         onSegmentSkipped(category)
     }
 
+    /** A related video was held on the watch page. */
+    @JavascriptInterface
+    fun onLongPress(url: String, title: String) {
+        onVideoHeld(url, title)
+    }
+
     /** False while a phone or VoIP call is using the audio. */
     @JavascriptInterface
     fun mayAutoResume(): Boolean = canAutoResume()
@@ -107,11 +114,65 @@ class PlaybackBridge(
                 "* { -webkit-tap-highlight-color: transparent !important; }\\n" +
                 "a, button, img, h2, h3, h4 { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }\\n'"
 
+        /** Holding a video in the feed or next to the player. Both pages use it. */
+        private const val LONG_PRESS_JS = """
+            (function() {
+                const target = '%TARGET%';
+                if (!window[target]) return;
+                function videoTitle(link) {
+                    const card = link.closest(
+                        'ytm-media-item, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-shorts-lockup-view-model'
+                    ) || link;
+                    const head = card.querySelector('h3, h4, [role="heading"]');
+                    return ((head && head.innerText) || link.getAttribute('aria-label') || '').trim();
+                }
+
+                // Long-press on a video: the app shows play, queue and download options
+                let pressTimer = 0;
+                let pressed = false;
+                let pressX = 0;
+                let pressY = 0;
+                document.addEventListener('touchstart', function(e) {
+                    pressed = false;
+                    clearTimeout(pressTimer);
+                    if (e.touches.length !== 1 || !e.target.closest) return;
+                    const link = e.target.closest('a[href^="/watch"], a[href^="/shorts/"]');
+                    if (!link) return;
+                    pressX = e.touches[0].clientX;
+                    pressY = e.touches[0].clientY;
+                    pressTimer = setTimeout(function() {
+                        pressed = true;
+                        window[target].onLongPress(new URL(link.href, location.origin).href, videoTitle(link));
+                    }, 480);
+                }, { passive: true, capture: true });
+                document.addEventListener('touchmove', function(e) {
+                    const t = e.touches[0];
+                    if (Math.abs(t.clientX - pressX) > 10 || Math.abs(t.clientY - pressY) > 10) clearTimeout(pressTimer);
+                }, { passive: true, capture: true });
+                ['touchend', 'touchcancel'].forEach(function(evt) {
+                    document.addEventListener(evt, function(e) {
+                        clearTimeout(pressTimer);
+                        if (pressed && e.cancelable) e.preventDefault();
+                    }, { passive: false, capture: true });
+                });
+                document.addEventListener('contextmenu', function(e) {
+                    if (e.target.closest && e.target.closest('a[href]')) e.preventDefault();
+                }, true);
+                document.addEventListener('click', function(e) {
+                    if (!pressed) return;
+                    pressed = false;
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                }, true);
+            })();
+        """
+
         val BACKGROUND_PLAY_JS: String = """
             (function() {
                 if (window.top !== window || location.hostname.indexOf('youtube.com') === -1) return;
                 if (window.__freetubeInjected) return;
                 window.__freetubeInjected = true;
+                ${LONG_PRESS_JS.replace("%TARGET%", BRIDGE_NAME)}
 
                 // 1. Spoof Page Visibility API
                 try {
@@ -1364,6 +1425,7 @@ class PlaybackBridge(
                     return origPlay.call(this);
                 };
 
+                ${LONG_PRESS_JS.replace("%TARGET%", "FreeTubeBrowse")}
                 function videoTitle(link) {
                     const card = link.closest(
                         'ytm-media-item, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-shorts-lockup-view-model'
@@ -1377,12 +1439,6 @@ class PlaybackBridge(
                 }
 
                 document.addEventListener('click', function(e) {
-                    if (pressed) {
-                        pressed = false;
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                        return;
-                    }
                     const t = e.target && e.target.closest ? e.target : null;
                     if (!t || !window.FreeTubeBrowse) return;
                     if (t.closest('.search-bar-entry-point-primary-button, .topbar-button-search-button')) {
@@ -1400,38 +1456,6 @@ class PlaybackBridge(
                         e.stopImmediatePropagation();
                         window.FreeTubeBrowse.onVideoSelected(u.href, videoTitle(a));
                     }
-                }, true);
-
-                // Long-press on a video: the app shows play and download options
-                let pressTimer = 0;
-                let pressed = false;
-                let pressX = 0;
-                let pressY = 0;
-                document.addEventListener('touchstart', function(e) {
-                    pressed = false;
-                    clearTimeout(pressTimer);
-                    if (e.touches.length !== 1 || !e.target.closest) return;
-                    const link = e.target.closest('a[href^="/watch"], a[href^="/shorts/"]');
-                    if (!link) return;
-                    pressX = e.touches[0].clientX;
-                    pressY = e.touches[0].clientY;
-                    pressTimer = setTimeout(function() {
-                        pressed = true;
-                        window.FreeTubeBrowse.onLongPress(new URL(link.href, location.origin).href, videoTitle(link));
-                    }, 480);
-                }, { passive: true, capture: true });
-                document.addEventListener('touchmove', function(e) {
-                    const t = e.touches[0];
-                    if (Math.abs(t.clientX - pressX) > 10 || Math.abs(t.clientY - pressY) > 10) clearTimeout(pressTimer);
-                }, { passive: true, capture: true });
-                ['touchend', 'touchcancel'].forEach(function(evt) {
-                    document.addEventListener(evt, function(e) {
-                        clearTimeout(pressTimer);
-                        if (pressed && e.cancelable) e.preventDefault();
-                    }, { passive: false, capture: true });
-                });
-                document.addEventListener('contextmenu', function(e) {
-                    if (e.target.closest && e.target.closest('a[href]')) e.preventDefault();
                 }, true);
 
                 window.__ftGoTab = function(cls, url) {

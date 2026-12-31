@@ -18,16 +18,26 @@ sw(){ adb shell input swipe 540 $1 540 $2 ${3:-350}; sleep 2; }
 C1='(()=>{const c=document.querySelector(".engagement-panel-comments-section .engagement-panel-content-wrapper");return "scrollTop="+(c&&c.scrollTop)})()'
 
 
-st(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null; echo "$1: $(grep -c 'id/miniCard' /tmp/u.xml) mini card on screen" >> $C; }
-expand(){ adb shell input tap 850 1900; sleep 3; }
-say "comments open, video pulled down"; open; adb shell input tap 540 1130; sleep 5; js "$Q"
-(adb shell input swipe 540 350 540 1000 2500 &); sleep 1.8; shot 01; sleep 4; st "after slow pull"; js "$Q"; shot 02
-expand; st "after opening it again"; js "$Q"; shot 03
-say "still there? pull from a comment closes only the comments"; adb shell input swipe 540 1300 540 2000 350; sleep 2; st x; js "$Q"
-say "description open, five quick pulls"; for i in 1 2 3 4 5; do adb shell input tap 400 790; sleep 4; js "$Q"; adb shell input swipe 540 350 540 1500 200; sleep 3; st "pull $i"; [ $i = 1 ] && shot 04; expand; adb shell input swipe 540 1300 540 2000 350; sleep 2; done
-say "short pull springs back"; adb shell input tap 540 1130; sleep 4; adb shell input swipe 540 350 540 450 600; sleep 2; st "short"; js "$Q"
-say "handle closes only comments"; adb shell input swipe 540 745 540 1600 350; sleep 2; st "handle"; js "$Q"
-say "menu open: pull must not minimize"; adb shell input tap 1015 975; sleep 4; shot 05; js "$Q"; adb shell input swipe 540 350 540 1400 300; sleep 3; st "menu"; js "$Q"
+
+ui(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null; }
+pos(){ python3 -c "
+import re,sys;m=re.search(sys.argv[1]+r'[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',open('/tmp/u.xml').read());print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('0 0')" "$1"; }
+tap(){ ui; XY=$(pos "$1"); echo "tap $1 at $XY" >> $C; adb shell input tap $XY; sleep ${2:-2}; }
+st(){ ui; echo "$1: mini=$(grep -c 'id/miniCard' /tmp/u.xml) button=$(pos id/fabDownload) card=$(pos id/miniCard)" >> $C; }
+V='(()=>{const v=document.querySelector("video");return new URLSearchParams(location.search).get("v")+" "+document.title.slice(0,40)+" t="+(v?v.currentTime.toFixed(0):"-")+" ended="+(v&&v.ended)})()'
+q(){ adb shell run-as $P cat shared_prefs/play_queue.xml 2>/dev/null | grep items | cut -c1-300 >> $C || true; adb shell cat /data/data/$P/shared_prefs/play_queue.xml | grep items | cut -c1-400 >> $C; }
+say "hold related videos"; open; st start
+adb shell input swipe 540 1700 540 1700 900; sleep 2; shot 01; tap 'text="Add to queue"' 1
+adb shell input swipe 540 2000 540 1000 500; sleep 2; adb shell input swipe 540 1300 540 1300 900; sleep 2; tap 'text="Play next"' 2; q
+adb shell input swipe 540 900 540 2100 200; sleep 2; adb shell input swipe 540 900 540 2100 200; sleep 2; js "$V"
+say "comments open, pull the video"; adb shell input tap 540 1130; sleep 4; js "$Q"; (adb shell input swipe 540 350 540 1000 2000 &); sleep 1.5; shot 02; sleep 3; st "after pull"
+say "queue plays at the end, in the mini player"; js "$END"; sleep 12; js "$V"; q; st mini; shot 03
+say "open again"; XY=$(pos id/miniCard); adb shell input tap $XY; sleep 3; st opened; js "$Q"
+say "move the button"; XY=$(pos id/fabDownload); adb shell input swipe $XY 200 1300 600; sleep 2; st moved; shot 04
+adb shell input tap $(ui; pos id/fabDownload); sleep 3; shot 05; adb shell input swipe 540 1900 540 300 300; sleep 1; adb shell input swipe 540 1900 540 300 300; sleep 1; adb shell input swipe 540 1900 540 300 300; sleep 1; tap 'text="Queue' 3; shot 06; q
+adb shell input keyevent BACK; sleep 1; adb shell input keyevent BACK; sleep 2; st "after back"
+adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 6; st "after restart"
+say "move onto mini"; open; adb shell input tap 540 1130; sleep 3; adb shell input swipe 540 350 540 1500 200; sleep 3; ui; A=$(pos id/fabDownload); adb shell input swipe $A $(pos id/miniCard) 600; sleep 2; st "dropped on card"; shot 07
 adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob

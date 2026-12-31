@@ -131,6 +131,9 @@ class MiniPlayerController(
         }
     }
 
+    /** Where the card sits or will sit, in the parent's coordinates. */
+    val dockFrame: RectF get() = cardFrame()
+
     /** Follows a finger pulling the watch page down: the video stays under it while shrinking. */
     fun pullStart() {
         animator?.cancel()

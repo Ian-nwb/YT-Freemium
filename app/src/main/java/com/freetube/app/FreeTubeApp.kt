@@ -125,6 +125,7 @@ class FreeTubeApp : Application() {
         AppTheme.apply(this)
         createNotificationChannels()
         DownloadTasks.restore(this)
+        PlayQueue.restore(this)
         backgroundScope.launch {
             // Unpacking after an install is heavy, so the home page gets a head start. A download started earlier than this prepares the engine itself.
             delay(4_000)

@@ -10,7 +10,9 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 - **SponsorBlock:** Skips sponsors, self-promotion, subscribe reminders, intros and end cards. Uses [SponsorBlock](https://sponsor.ajay.app) data, licensed CC BY-NC-SA 4.0.
 - **Offline Player:** Downloads play in the background with a queue, lock-screen controls, thumbnails, fullscreen, and resume where you left off.
 - **Mobile Data Profile:** Use 480p, 360p or Audio Only automatically on mobile data.
-- **Long-Press to Download:** Hold a video in the feed to play, download or share it.
+- **Queue:** Hold any video and choose **Play next** or **Add to queue**. Reorder or remove videos from the floating button's **Queue**.
+- **Movable Button:** Drag the floating button wherever it is out of your way.
+- **Long-Press to Download:** Hold a video to play, queue, download or share it.
 - **Daily Shorts Limit:** 15, 30 or 60 minutes a day.
 - **Downloads Page:** Up to 3 downloads at once, each with its own percentage, time left, cancel and retry.
 - **Light, Dark or System Theme:** Applies to the app and to YouTube's pages.
