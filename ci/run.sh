@@ -16,9 +16,30 @@ adb shell input keyevent BACK; adb shell "rm -rf /data/data/$P/cache/lookup"
 say "B same again, everything warm"; fab; sleep 3; say "mp3 asked"; real mp3; sleep 25; adb shell input keyevent BACK
 adb shell "rm -rf /data/data/$P/cache/lookup"; adb shell am force-stop $P; sleep 1
 say "C app just started, long-press style without lookup"; adb shell am start -W -n $P/.MainActivity >/dev/null; real mp4; sleep 40
+
+nohup python3 -c "
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s): s.send_response(403); s.end_headers()
+http.server.ThreadingHTTPServer(('0.0.0.0',8000),H).serve_forever()" >/tmp/srv.log 2>&1 </dev/null & SRV=$!
+say "E YouTube refuses the file from the lookup"; sed 's/aqz-KE-bpKQ/dQw4w9WgXcQ/g' ci/i.json > /tmp/i.json; D=/data/data/$P/cache/lookup; adb shell mkdir -p $D; adb push /tmp/i.json $D/dQw4w9WgXcQ.json; O=$(adb shell stat -c %u /data/data/$P/cache | tr -d '\r'); adb shell "chown -R $O:$O $D; touch $D/*; restorecon -R $D"; adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 12; say "asked"; real mp3; sleep 25; kill $SRV
+E=/data/data/$P/no_backup/youtubedl-android; N=$(adb shell pm path $P | head -1 | sed 's/package://;s#/base.apk##' | tr -d '\r'); L=$(adb shell ls -d $N/lib/* | tr -d '\r')
+cat > /tmp/full.py <<'X'
+import sys,json,time
+sys.path.insert(0,sys.argv[1])
+import yt_dlp, yt_dlp.extractor.youtube
+from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE=sys.argv[2]=='1'
+yt_dlp.main(sys.argv[3:])
+X
+cat > /tmp/b.sh <<X
+export LD_LIBRARY_PATH=$E/packages/python/usr/lib:$E/packages/ffmpeg/usr/lib PYTHONHOME=$E/packages/python/usr SSL_CERT_FILE=$E/packages/python/usr/etc/tls/cert.pem HOME=/data/local/tmp
+for i in 0 1 1 1; do echo "FULL cache=\$i"; time $L/libpython.so /data/local/tmp/full.py $E/yt-dlp/yt-dlp \$i -q --no-warnings --simulate --cache-dir /data/local/tmp/ca --js-runtimes quickjs:$L/libqjs.so --extractor-args "youtube:formats=dashy;skip=translated_subs" "https://m.youtube.com/watch?v=dQw4w9WgXcQ"; done; ls -la /data/local/tmp/ca/*
+X
+adb push /tmp/full.py /data/local/tmp/full.py; adb push /tmp/b.sh /data/local/tmp/b.sh; adb shell sh /data/local/tmp/b.sh 2>&1 | cut -c1-200 >> $C
 say "D cancel"; real mp3; sleep 2; adb shell am startservice -n $P/.DownloadService -a $P.ACTION_CANCEL_DOWNLOAD >/dev/null; sleep 4
 adb shell "ps -A -o PID,RSS,ARGS | grep -E 'libpython|libffmpeg' | grep -v grep | cut -c1-90" >> $C
-adb logcat -d | grep -E " MARK |EngineRunner|DownloadEngine|FreeTubeApp|DownloadService: |VideoLookup|FATAL" | grep -vE "	at |ActivityManager" | cut -c1-230 >> $C
+adb logcat -d | grep -E " MARK |EngineRunner|DownloadEngine|FreeTubeApp|DownloadService: |VideoLookup|FATAL" | grep -vE "	at |ActivityManager|contention" | cut -c1-230 >> $C
 adb shell "ls -la '/sdcard/Music/YT Freemium' '/sdcard/Movies/YT Freemium'" >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob

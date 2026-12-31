@@ -23,9 +23,11 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
@@ -69,6 +71,9 @@ class DownloadService : Service() {
          */
         const val FAST_ARGS = "youtube:player_client=visionos;formats=dashy;skip=hls,dash,translated_subs"
 
+        /** The slow way of [Route.FULL], also with files split into parts. */
+        const val FULL_ARGS = "youtube:formats=dashy;skip=translated_subs"
+
         /** Also leaves out the video's web page, which takes longer to load than the answer itself. */
         const val QUICK_ARGS = "$FAST_ARGS;player_skip=webpage,initial_data"
 
@@ -104,6 +109,9 @@ class DownloadService : Service() {
 
     /** Downloads the user stopped, so their errors are not reported as failures. */
     private val cancelled: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Why a download had to take the slow way. */
+    private val slowBecause = ConcurrentHashMap<String, String>()
 
     /** When YouTube's answer was there and the file itself started coming in. */
     private val foundAt = ConcurrentHashMap<String, Long>()
@@ -270,14 +278,12 @@ class DownloadService : Service() {
                 Route.FAST -> addOption("--extractor-args", FAST_ARGS)
                 Route.FULL -> Unit
             }
-            // The library turns yt-dlp's cache off unless a folder is named
-            addOption("--cache-dir", File(cacheDir, "engine").absolutePath)
             // Fewer at once while a video plays, so the download doesn't take its bandwidth
             addOption("--concurrent-fragments", if (PlaybackService.isPlayingNow) "2" else "8")
             // Without this, a missing part would leave a hole in the file
             addOption("--abort-on-unavailable-fragments")
             addOption("--retries", "5")
-            addOption("--fragment-retries", "5")
+            addOption("--fragment-retries", "3")
             addOption("--socket-timeout", "20")
             addOption("--newline")
             addOption("--progress")
@@ -341,12 +347,18 @@ class DownloadService : Service() {
             report(job, 0, "Finding the video")
             VideoLookup.answer(application, job.url) { job.id in cancelled }
         }
-        // A lookup that failed has tried both quick ways, so asking again right now is a waste of time
-        if (answer !is VideoLookup.Answer.Failed) {
-            val lookup = (answer as? VideoLookup.Answer.Ready)?.file
-            if (attempt(job, tempDir, Route.QUICK, lookup) == null) return
+        // yt-dlp joins video and sound itself, so it needs the converter from the start
+        if (job.format == FORMAT_MP4) FreeTubeApp.ensureFfmpeg(application)
+        if (answer is VideoLookup.Answer.Ready) {
+            if (attempt(job, tempDir, Route.QUICK, answer.file) == null) return
             VideoLookup.forget(application, job.url)
-            if (attempt(job, tempDir, Route.FAST) == null) return
+        }
+        // YouTube now and then refuses the file it has just pointed to. Asking again takes a second and
+        // usually helps. When the lookup got no answer at all, that has been tried already.
+        if (answer !is VideoLookup.Answer.Failed) {
+            if (attempt(job, tempDir, Route.QUICK) == null) return
+            val refused = attempt(job, tempDir, Route.FAST) ?: return
+            slowBecause[job.id] = DownloadErrors.explain(refused.message)
         }
         val error = attempt(job, tempDir, Route.FULL) ?: return
         // The update waits for the other downloads, so skip it when one was just done or can't help
@@ -432,14 +444,6 @@ class DownloadService : Service() {
             return
         }
 
-        try {
-            FreeTubeApp.ensureFfmpeg(application)
-        } catch (e: Exception) {
-            Log.e("DownloadService", "FFmpeg failed to start", e)
-            fail(job, "The converter failed to start: ${e.message}")
-            return
-        }
-
         // Only for builds without an engine of their own, which start with a very old one
         if (DownloadEngine.installedVersion(application) == null) {
             report(job, -1, "Updating the download engine (first time only)")
@@ -447,6 +451,8 @@ class DownloadService : Service() {
         }
 
         val tempDir = DownloadTasks.folder(this, job.id).apply { mkdirs() }
+        // After an install the converter still has to be unpacked. That can happen meanwhile.
+        val converter = serviceScope.async { FreeTubeApp.ensureFfmpeg(application) }
         try {
             downloadWithRetry(job, tempDir)
             val downloaded = SystemClock.elapsedRealtime()
@@ -457,6 +463,8 @@ class DownloadService : Service() {
                 throw IllegalStateException("No output file produced")
             }
             if (job.format == FORMAT_MP3) {
+                report(job, 99, "Converting")
+                runBlocking { converter.await() }
                 outputFiles = outputFiles.mapIndexed { i, file ->
                     val which = if (outputFiles.size > 1) "${i + 1} of ${outputFiles.size} • " else ""
                     report(job, 99, which + "Converting")
@@ -486,7 +494,8 @@ class DownloadService : Service() {
             // Shown when the notification is expanded, to tell a slow network from a slow phone
             val found = (foundAt[job.id] ?: started) - started
             val times = "Finding it took ${found / 1000}s, downloading ${(downloaded - started - found) / 1000}s" +
-                if (job.format == FORMAT_MP3) ", converting ${(converted - downloaded) / 1000}s" else ""
+                if (job.format == FORMAT_MP3) ", converting ${(converted - downloaded) / 1000}s" else "" +
+                    (slowBecause[job.id]?.let { ". It took the slow way: $it" } ?: "")
             Log.i("DownloadService", "$label: $times (converting ${converted - downloaded} ms)")
             notifyResult("$label saved", summary, times)
             statusListener?.invoke("Saved: $summary")
@@ -496,6 +505,7 @@ class DownloadService : Service() {
             fail(job, DownloadErrors.explain(e.message))
         } finally {
             foundAt.remove(job.id)
+            slowBecause.remove(job.id)
             tempDir.deleteRecursively()
         }
     }

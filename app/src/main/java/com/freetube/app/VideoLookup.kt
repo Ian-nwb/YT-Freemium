@@ -74,7 +74,9 @@ object VideoLookup {
 
     private fun ask(app: Application, url: String, file: File): Boolean =
         FreeTubeApp.ensureYtDlInitialized(app) &&
-            (ask(app, url, file, DownloadService.QUICK_ARGS) || ask(app, url, file, DownloadService.FAST_ARGS))
+            // The last one is slow, which is all the more reason to begin before it's asked for
+            listOf(DownloadService.QUICK_ARGS, DownloadService.FAST_ARGS, DownloadService.FULL_ARGS)
+                .any { ask(app, url, file, it) }
 
     private fun ask(app: Application, url: String, file: File, way: String): Boolean {
         val request = YoutubeDLRequest(url).apply {
@@ -83,7 +85,6 @@ object VideoLookup {
             addOption("--no-warnings")
             addOption("--socket-timeout", "20")
             addOption("--extractor-args", way)
-            addOption("--cache-dir", File(app.cacheDir, "engine").absolutePath)
         }
         return try {
             val started = System.currentTimeMillis()
@@ -93,7 +94,7 @@ object VideoLookup {
             file.parentFile?.listFiles()?.filterNot { it.isFresh() }?.forEach { it.delete() }
             val part = File(file.path + ".part")
             part.writeText(json)
-            Log.i("VideoLookup", "Answer after ${System.currentTimeMillis() - started} ms")
+            Log.i("VideoLookup", "Answer after ${System.currentTimeMillis() - started} ms, $way")
             // The download itself needs a process too
             EngineRunner.standBy(app)
             part.renameTo(file)

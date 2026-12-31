@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
-import android.os.Process
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -125,18 +124,15 @@ class FreeTubeApp : Application() {
         createNotificationChannels()
         DownloadTasks.restore(this)
         backgroundScope.launch {
-            // Unpacking after an install is heavy, so the home page gets a head start and more of the
-            // processor. A download started earlier than this prepares the engine itself.
-            delay(5_000)
-            Thread {
-                // Not lower than this: Android then allows it so little that a waiting download would stall
-                Process.setThreadPriority(5)
+            // Unpacking after an install is heavy, so the home page gets a head start. A download started earlier than this prepares the engine itself.
+            delay(4_000)
+            launch {
                 try {
                     if (ensureYtDlInitialized(this@FreeTubeApp)) ensureFfmpeg(this@FreeTubeApp)
                 } catch (e: Exception) {
                     Log.w("FreeTubeApp", "Could not unpack the tools", e)
                 }
-            }.start()
+            }
             delay(20_000)
             if (ensureYtDlUpdated(this@FreeTubeApp, force = false) == DownloadEngine.Update.DONE) {
                 // Loading it once lets Python compile the new files now instead of during a download

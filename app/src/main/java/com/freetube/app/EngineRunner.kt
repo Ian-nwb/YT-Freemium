@@ -31,6 +31,12 @@ object EngineRunner {
         import yt_dlp.extractor.generic
         import yt_dlp.downloader.dash
         import yt_dlp.downloader.http
+        try:
+            # Keeps the prepared part of YouTube's puzzle, which is most of the work of solving it
+            from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
+            EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+        except Exception:
+            pass
         line = sys.stdin.readline()
         if line:
             yt_dlp.main(json.loads(line))
@@ -92,6 +98,9 @@ object EngineRunner {
     @Throws(YoutubeDLException::class, InterruptedException::class)
     fun run(app: Application, request: YoutubeDLRequest, id: String, onLine: (String) -> Unit = {}): String {
         val bin = app.applicationInfo.nativeLibraryDir
+        val cache = File(app.cacheDir, "engine")
+        request.addOption("--cache-dir", cache.absolutePath)
+        trim(File(cache, "challenge-solver"))
         request.addOption("--js-runtimes", "quickjs:$bin/libqjs.so")
         request.addOption("--ffmpeg-location", "$bin/libffmpeg.so")
 
@@ -106,7 +115,13 @@ object EngineRunner {
                 Log.w("EngineRunner", "Process ended early", e) // Its own error text follows below
             }
             val errors = StringBuffer()
-            val errorReader = Thread { process.errorStream.bufferedReader().forEachLine { errors.append(it).append('\n') } }
+            val errorReader = Thread {
+                try {
+                    process.errorStream.bufferedReader().forEachLine { errors.append(it).append('\n') }
+                } catch (_: IOException) {
+                    // Closed because the download was cancelled
+                }
+            }
             errorReader.start()
             val output = StringBuilder()
             process.inputStream.bufferedReader().forEachLine {
@@ -124,6 +139,11 @@ object EngineRunner {
         } finally {
             running.remove(id)
         }
+    }
+
+    /** YouTube changes its puzzle every few days, and each prepared one takes a few MB. */
+    private fun trim(folder: File) {
+        folder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
     }
 
     fun stop(id: String) {
