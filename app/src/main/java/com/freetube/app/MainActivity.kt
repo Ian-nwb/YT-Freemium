@@ -2191,6 +2191,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     customView != null -> webView.webChromeClient?.onHideCustomView()
                     search.isOpen -> search.close()
+                    // Back closes the comments or description before it touches the player
+                    playerState == PlayerState.EXPANDED && webView.pageCovered ->
+                        webView.evaluateJavascript("!!(window.__ftClosePanel && window.__ftClosePanel());") { closed ->
+                            if (closed != "true" && playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
+                        }
                     playerState == PlayerState.EXPANDED -> setPlayerState(PlayerState.MINI)
                     playerState == PlayerState.SHORTS -> closePlayer()
                     else -> browseBack()

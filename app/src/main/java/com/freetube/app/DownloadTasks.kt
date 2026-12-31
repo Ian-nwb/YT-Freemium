@@ -138,16 +138,16 @@ class DownloadProgress(private val hasSeparateAudio: Boolean) {
             items = it.groupValues[2].toInt()
             file = 0
             best = 0
-            return Reading(overall(0), prefix() + "Finding the video")
+            return Reading(overall(0), prefix() + DownloadService.GETTING_READY)
         }
-        WAITING.find(line)?.let {
-            return Reading(overall(best), prefix() + "YouTube asks to wait ${it.groupValues[1]}s")
+        if (WAITING.containsMatchIn(line)) {
+            return Reading(overall(best), prefix() + DownloadService.GETTING_READY)
         }
         if (line.contains("[download] Destination:")) {
             file++
             return null
         }
-        if (CONVERTING.any { line.contains(it) }) return Reading(overall(99), prefix() + "Converting")
+        if (CONVERTING.any { line.contains(it) }) return Reading(overall(99), prefix() + "Finishing")
         if (!line.contains("[download]")) return null
         val raw = PERCENT.find(line)?.groupValues?.get(1)?.toFloatOrNull() ?: return null
 
