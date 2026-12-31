@@ -361,8 +361,9 @@ class MiniPlayerController(
                 card.layoutParams = it as ViewGroup.LayoutParams
             }
         }
-        card.translationX = target.left - card.left
-        card.translationY = target.top - card.top
+        // Not card.left/top: a card that was just hidden hasn't been laid out yet
+        card.translationX = target.left - parent.paddingLeft
+        card.translationY = target.top - parent.paddingTop
         val scale = minOf(target.width() / videoRegion.width(), target.height() / videoRegion.height())
         visible = Rect().also { videoRegion.roundOut(it) }
         corner = radius

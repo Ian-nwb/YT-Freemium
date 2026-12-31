@@ -986,7 +986,15 @@ class PlaybackBridge(
                 function syncCovered() {
                     const covered = Array.from(document.querySelectorAll(COVERS)).some(function(el) {
                         const b = el.getBoundingClientRect();
-                        return b.height > 80 && b.width > 80 && b.top < innerHeight - 40;
+                        const left = Math.max(b.left, 0);
+                        const right = Math.min(b.right, innerWidth);
+                        const top = Math.max(b.top, 0);
+                        const bottom = Math.min(b.bottom, innerHeight);
+                        if (right - left < 80 || bottom - top < 80) return false;
+                        // Closed menus keep their size, so check that one is really on top
+                        return window.__ftCovered(
+                            (left + right) / 2 / innerWidth, (top + bottom) / 2 / innerWidth
+                        );
                     });
                     if (covered === lastCovered) return;
                     lastCovered = covered;

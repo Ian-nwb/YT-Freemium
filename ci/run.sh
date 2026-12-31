@@ -22,15 +22,19 @@ B(){ js watch "'$1: panel='+[...document.querySelectorAll('ytm-engagement-panel'
 drag(){ # x y0 y1 steps hold
  adb shell input motionevent DOWN $1 $2; for i in $(seq 1 $4); do adb shell input motionevent MOVE $1 $(( $2 + ($3-$2)*i/$4 )); done; }
 node ci/cdp.mjs 9222 watch ci/fake.js >> $C; js watch "document.querySelector('.ytp-cued-thumbnail-overlay')?.remove();1"; sleep 2
-drag 540 400 800 6; shot 01-drag-small; drag2(){ adb shell input motionevent MOVE 540 $1; }
-drag2 1100; shot 02-drag-mid; drag2 1600; shot 03-drag-far; drag2 2000; shot 04-drag-end
-drag2 900; drag2 600; sleep 0.4; drag2 560; sleep 0.4; drag2 550; adb shell input motionevent UP 540 550; sleep 2; shot 05-sprung-back; B "sprung back"
-drag 540 400 1500 8; adb shell input motionevent UP 540 1500; sleep 2; shot 06-docked; B docked
-adb shell input tap 750 1990; sleep 3; shot 07-expanded; B expanded
-adb shell input swipe 540 850 540 1450 300; sleep 3; shot 08-title-pull; B "title pull"
-adb shell input tap 750 1990; sleep 3; adb shell input tap 500 1085; sleep 6; adb shell input swipe 540 790 540 1500 350; sleep 3; shot 09-comments-slid; B "comments slid shut"
-adb shell input tap 500 1085; sleep 1; adb shell input swipe 540 790 540 1500 300; sleep 3; B "comments slid shut quickly"
-adb shell input keyevent 4; sleep 3; shot 10-back; B back
+STATE(){ V=$(adb shell dumpsys activity $P | grep "miniCard" | head -1 | grep -oE "\{[a-f0-9]+ [A-Z.]+"); echo "$1: card=$V $(js watch "'panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement+' v='+new URLSearchParams(location.search).get('v')")" >> $C; }
+STATE start
+adb shell input swipe 540 850 540 1450 300; sleep 3; shot 01-title-pull; STATE "title pull (want card V)"
+adb shell input tap 750 1990; sleep 3; shot 02-expanded; STATE "expanded (want card G)"
+adb shell input swipe 540 400 540 1300 300; sleep 3; shot 03-video-pull; STATE "video pull (want V)"
+adb shell input tap 750 1990; sleep 3
+adb shell input tap 500 1085; sleep 6; shot 04-comments; STATE "comments open"
+adb shell input swipe 540 790 540 1500 350; sleep 3; shot 05-slid; STATE "comments slid (want G)"
+adb shell input tap 500 1085; sleep 1; adb shell input swipe 540 790 540 1500 250; sleep 3; shot 06-slid-fast; STATE "comments slid soon after opening (want G)"
+adb shell input swipe 540 850 540 1450 300; sleep 3; STATE "title pull after comments (want V)"
+adb shell input tap 750 1990; sleep 3; adb shell input swipe 540 400 540 520 250; sleep 2; STATE "tiny pull (want G)"; shot 07-tiny
+adb shell input keyevent 4; sleep 3; shot 08-back; STATE "back button (want V)"
+adb shell input swipe 800 1950 250 700 400; sleep 2; shot 09-corner; adb shell input tap 350 540; sleep 3; shot 10-expand-corner; STATE "expanded from corner (want G)"
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
