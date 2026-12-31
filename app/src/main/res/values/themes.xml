@@ -1,18 +1,18 @@
 <resources>
-    <style name="Theme.FreeTube" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:colorBackground">@color/bg_dark</item>
-        <item name="android:windowBackground">@color/bg_dark</item>
-        <item name="android:statusBarColor">@color/bg_dark</item>
-        <item name="android:navigationBarColor">@color/bg_dark</item>
+    <style name="Theme.FreeTube" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
         <item name="colorPrimary">@color/accent_crimson</item>
-        <item name="colorSurface">@color/surface_dark</item>
+        <item name="colorSurface">@color/surface</item>
         <item name="materialAlertDialogTheme">@style/Dialog.FreeTube</item>
         <item name="elevationOverlayEnabled">false</item>
-        <item name="colorSurfaceContainerLow">@color/surface_elevated</item>
+        <item name="colorSurfaceContainerLow">@color/surface_raised</item>
         <item name="colorSecondaryContainer">@color/text_primary</item>
-        <item name="colorOnSecondaryContainer">@color/bg_dark</item>
+        <item name="colorOnSecondaryContainer">@color/bg</item>
         <item name="colorOnSurfaceVariant">@color/text_primary</item>
-        <item name="colorOutline">#3F3F46</item>
+        <item name="colorOutline">@color/outline</item>
     </style>
 
     <style name="TopBarButton">
@@ -51,7 +51,7 @@
 
     <style name="Dialog.FreeTube" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <item name="colorPrimary">@color/text_primary</item>
-        <item name="colorSurfaceContainerHigh">@color/surface_elevated</item>
-        <item name="colorSurface">@color/surface_elevated</item>
+        <item name="colorSurfaceContainerHigh">@color/surface_raised</item>
+        <item name="colorSurface">@color/surface_raised</item>
     </style>
 </resources>

@@ -146,8 +146,8 @@ class MiniPlayerController(
 
     /** True when letting go here should dock the player rather than spring back. */
     fun shouldDock(velocity: Float): Boolean {
-        val fast = 900f * density
-        return velocity > fast || (progress > 0.28f && velocity > -fast / 2)
+        val fast = 500f * density
+        return velocity > fast || (progress > 0.16f && velocity > -fast)
     }
 
     /** Springs back to the watch page after a pull that didn't go far enough. */

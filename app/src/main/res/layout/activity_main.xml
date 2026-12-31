@@ -4,7 +4,7 @@
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
+    android:background="@color/bg"
     android:fitsSystemWindows="true">
 
     <!-- Browse surface: native top bar over the feed WebView -->
@@ -13,7 +13,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginBottom="@dimen/nav_height"
-        android:background="@color/bg_dark"
+        android:background="@color/bg"
         android:clipChildren="true">
 
         <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -26,7 +26,7 @@
                 android:id="@+id/browseWebView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@color/bg_dark" />
+                android:background="@color/bg" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
         <com.google.android.material.progressindicator.CircularProgressIndicator
@@ -44,7 +44,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_marginTop="@dimen/topbar_height"
-            android:background="@color/bg_dark"
+            android:background="@color/bg"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical"
@@ -73,7 +73,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:text="Try again"
-                android:textColor="@color/bg_dark"
+                android:textColor="@color/bg"
                 app:backgroundTint="@color/text_primary" />
 
             <com.google.android.material.button.MaterialButton
@@ -89,7 +89,7 @@
             android:id="@+id/topBar"
             android:layout_width="match_parent"
             android:layout_height="@dimen/topbar_height"
-            android:background="@color/bg_dark"
+            android:background="@color/bg"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="4dp"
@@ -143,7 +143,7 @@
         android:layout_width="match_parent"
         android:layout_height="@dimen/nav_height"
         android:layout_gravity="bottom"
-        android:background="@color/bg_dark"
+        android:background="@color/bg"
         android:baselineAligned="false"
         android:clickable="true"
         android:orientation="horizontal">
@@ -219,7 +219,7 @@
             android:background="@drawable/bg_mini_button"
             android:contentDescription="Play or pause"
             android:src="@drawable/ic_pause"
-            app:tint="@color/text_primary" />
+            app:tint="@color/on_dark" />
 
         <ImageButton
             android:id="@+id/btnMiniClose"
@@ -229,7 +229,7 @@
             android:background="@drawable/bg_mini_button"
             android:contentDescription="Close player"
             android:src="@drawable/ic_close"
-            app:tint="@color/text_primary" />
+            app:tint="@color/on_dark" />
 
         <ProgressBar
             android:id="@+id/miniProgress"
@@ -247,7 +247,7 @@
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_dark"
+        android:background="@color/bg"
         android:elevation="6dp" />
 
     <!-- Shown the moment a video is tapped, until the page behind it is ready -->
@@ -272,7 +272,7 @@
             android:id="@+id/placeholderBelow"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="@color/bg_dark"
+            android:background="@color/bg"
             android:orientation="vertical"
             android:padding="16dp">
 
@@ -328,7 +328,7 @@
         android:elevation="8dp"
         android:indeterminate="true"
         android:visibility="gone"
-        app:indicatorColor="@color/text_primary"
+        app:indicatorColor="@color/on_dark"
         app:indicatorSize="36dp"
         app:trackThickness="3dp" />
 
@@ -337,7 +337,7 @@
         android:id="@+id/searchOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_dark"
+        android:background="@color/bg"
         android:clickable="true"
         android:elevation="8dp"
         android:orientation="vertical"
@@ -404,7 +404,7 @@
         android:elevation="14dp"
         android:paddingHorizontal="18dp"
         android:paddingVertical="10dp"
-        android:textColor="@color/text_primary"
+        android:textColor="@color/on_dark"
         android:textSize="14sp"
         android:textStyle="bold"
         android:visibility="gone" />
@@ -421,7 +421,7 @@
         android:padding="8dp"
         android:src="@drawable/ic_lock"
         android:visibility="gone"
-        app:tint="@color/text_primary" />
+        app:tint="@color/on_dark" />
 
     <TextView
         android:id="@+id/tvModeBadge"
@@ -435,7 +435,7 @@
         android:paddingHorizontal="10dp"
         android:paddingVertical="4dp"
         android:text="Audio Only"
-        android:textColor="@color/text_primary"
+        android:textColor="@color/on_dark"
         android:textSize="11sp"
         android:textStyle="bold"
         android:visibility="gone" />
@@ -452,7 +452,7 @@
         app:backgroundTint="@color/accent_crimson"
         app:fabSize="mini"
         app:srcCompat="@drawable/ic_tune"
-        app:tint="@color/text_primary" />
+        app:tint="@color/on_dark" />
 
     <!-- Touch Lock Overlay -->
     <FrameLayout
@@ -473,13 +473,13 @@
             android:layout_gravity="bottom|center_horizontal"
             android:layout_marginBottom="36dp"
             android:text="Unlock Screen"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/on_dark"
             android:textSize="12sp"
             android:visibility="gone"
             app:backgroundTint="#CC1C1C1E"
             app:cornerRadius="21dp"
             app:icon="@drawable/ic_lock_open"
-            app:iconTint="@color/text_primary" />
+            app:iconTint="@color/on_dark" />
     </FrameLayout>
 
 </FrameLayout>

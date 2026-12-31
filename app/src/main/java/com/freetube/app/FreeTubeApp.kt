@@ -110,6 +110,7 @@ class FreeTubeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppTheme.apply(this)
         createNotificationChannels()
         appScope.launch {
             // Unpacking and updating the download engine is heavy; let the home page load first.

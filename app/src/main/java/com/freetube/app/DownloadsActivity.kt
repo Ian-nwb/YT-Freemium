@@ -124,6 +124,7 @@ class DownloadsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_downloads)
+        AppTheme.styleSystemBars(this)
         positions = PlaybackPositions(this)
 
         header = findViewById(R.id.downloadsHeader)

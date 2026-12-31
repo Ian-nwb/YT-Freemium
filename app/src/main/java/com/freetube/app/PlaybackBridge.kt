@@ -98,6 +98,7 @@ class PlaybackBridge(
         private const val SHELL_CSS_JS =
             "'ytm-mobile-topbar-renderer, .mobile-topbar-header-background, ytm-pivot-bar-renderer" +
                 "{ display: none !important; }\\n" +
+                "ytm-cinematic-container-renderer, #player-cinematics-container { display: none !important; }\\n" +
                 "ytm-app { padding-top: 0 !important; padding-bottom: 0 !important; }\\n" +
                 ".rich-grid-sticky-header ytm-feed-filter-chip-bar-renderer:not(.filter-chip-bar-out) { top: 0 !important; }\\n" +
                 "@media (orientation: portrait) { ytm-engagement-panel { top: 56.25vw !important; } }\\n" +
@@ -923,6 +924,8 @@ class PlaybackBridge(
 
                 let tickCount = 0;
                 setInterval(function() {
+                    // The kept page of a closed player has nothing to do
+                    if (window.__ftClosed) return;
                     attachVideoListeners();
                     applySettingsToVideo();
                     applyAudioFx();

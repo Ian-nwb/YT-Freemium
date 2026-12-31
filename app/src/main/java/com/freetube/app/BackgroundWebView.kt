@@ -119,7 +119,7 @@ class BackgroundWebView @JvmOverloads constructor(
                     if (dy > pullStartPx && dy > abs(dx) * 1.5f) {
                         takeOver(event)
                         pulling = true
-                        pullFromY = event.rawY
+                        pullFromY = startY + pullStartPx
                         velocity = VelocityTracker.obtain()
                         pullListener?.onPullStart()
                         return true

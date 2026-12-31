@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
+    android:background="@color/bg"
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
@@ -11,7 +11,7 @@
         android:id="@+id/downloadsHeader"
         android:layout_width="match_parent"
         android:layout_height="52dp"
-        android:background="@color/surface_dark"
+        android:background="@color/surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="12dp">
@@ -66,7 +66,7 @@
             android:background="@drawable/bg_mode_pill"
             android:contentDescription="Close video"
             android:src="@drawable/ic_close"
-            app:tint="@color/text_primary" />
+            app:tint="@color/on_dark" />
     </FrameLayout>
 
     <FrameLayout
@@ -98,7 +98,7 @@
         android:id="@+id/audioPlayerBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/surface_dark"
+        android:background="@color/surface"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
         android:paddingVertical="10dp"

@@ -66,7 +66,7 @@
             android:layout_marginTop="8dp"
             android:max="100"
             app:indicatorColor="@color/accent_crimson"
-            app:trackColor="#33FFFFFF"
+            app:trackColor="@color/track"
             app:trackCornerRadius="2dp"
             app:trackThickness="4dp" />
     </LinearLayout>
