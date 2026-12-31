@@ -72,6 +72,8 @@ class PlaybackService : Service() {
         @Volatile
         private var instance: PlaybackService? = null
 
+        val isPlayingNow: Boolean get() = instance?.isPlaying == true
+
         /**
          * Sends a playback update. A running service is updated directly: Android 12+ throws when
          * startForegroundService is called from the background, so only the first start uses it.
@@ -119,6 +121,7 @@ class PlaybackService : Service() {
     private var currentTitle: String = "YT Freemium"
     private var currentVideoId: String? = null
     private var currentArtwork: Bitmap? = null
+    @Volatile
     private var isPlaying: Boolean = false
     private var currentPositionMs: Long = 0L
     private var currentDurationMs: Long = 0L
