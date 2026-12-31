@@ -6,6 +6,7 @@
         <item name="android:navigationBarColor">@color/bg_dark</item>
         <item name="colorPrimary">@color/accent_crimson</item>
         <item name="colorSurface">@color/surface_dark</item>
+        <item name="materialAlertDialogTheme">@style/Dialog.FreeTube</item>
         <item name="elevationOverlayEnabled">false</item>
         <item name="colorSurfaceContainerLow">@color/surface_elevated</item>
         <item name="colorSecondaryContainer">@color/text_primary</item>
@@ -46,5 +47,11 @@
         <item name="android:maxLines">1</item>
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">10sp</item>
+    </style>
+
+    <style name="Dialog.FreeTube" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorPrimary">@color/text_primary</item>
+        <item name="colorSurfaceContainerHigh">@color/surface_elevated</item>
+        <item name="colorSurface">@color/surface_elevated</item>
     </style>
 </resources>

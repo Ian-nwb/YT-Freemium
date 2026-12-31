@@ -22,7 +22,8 @@ class PlaybackBridge(
     private val onFullscreenChanged: (isFullscreen: Boolean) -> Unit,
     private val onVideoSize: (width: Int, height: Int) -> Unit,
     private val onOpenBrowse: (url: String) -> Unit,
-    private val canAutoResume: () -> Boolean
+    private val canAutoResume: () -> Boolean,
+    private val onSegmentSkipped: (category: String) -> Unit
 ) {
 
     @JavascriptInterface
@@ -66,6 +67,11 @@ class PlaybackBridge(
     @JavascriptInterface
     fun openBrowse(url: String) {
         onOpenBrowse(url)
+    }
+
+    @JavascriptInterface
+    fun notifySkipped(category: String) {
+        onSegmentSkipped(category)
     }
 
     /** False while a phone or VoIP call is using the audio. */
@@ -160,6 +166,9 @@ class PlaybackBridge(
                 let lastUserTouchMs = 0;
                 let autoResumeTimestamps = [];
                 let holdUntilMs = 0;
+                let contentPage = '';
+                let contentPos = 0;
+                let contentDur = 0;
                 window.__ftUserPaused = false;
 
                 function isAdShowing() {
@@ -188,8 +197,18 @@ class PlaybackBridge(
                 function syncState() {
                     const v = document.querySelector('video');
                     const playing = v ? (!v.paused && !v.ended) : false;
-                    const posMs = (v && isFinite(v.currentTime)) ? Math.floor(v.currentTime * 1000) : 0;
-                    const durMs = (v && isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration * 1000) : 0;
+                    let posMs = (v && isFinite(v.currentTime)) ? Math.floor(v.currentTime * 1000) : 0;
+                    let durMs = (v && isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration * 1000) : 0;
+                    // An ad plays in the same element: keep showing the video's own time, not the ad's
+                    const page = location.pathname + '|' + (new URLSearchParams(location.search).get('v') || '');
+                    if (isAdShowing()) {
+                        posMs = page === contentPage ? contentPos : 0;
+                        durMs = page === contentPage ? contentDur : 0;
+                    } else {
+                        contentPage = page;
+                        contentPos = posMs;
+                        contentDur = durMs;
+                    }
                     const speed = (v && isFinite(v.playbackRate)) ? v.playbackRate : 1.0;
                     if (window.$BRIDGE_NAME) {
                         window.$BRIDGE_NAME.notifyPlayback(
@@ -277,6 +296,33 @@ class PlaybackBridge(
                     }
                 }
 
+                // SponsorBlock: [[start, end, category], ...] for one video, set by the app
+                let segVideo = '';
+                let segments = [];
+                window.__ftSetSegments = function(id, list) {
+                    if (id === segVideo && list.length === segments.length) return;
+                    segVideo = id;
+                    segments = list.map(function(s) { return { from: s[0], to: s[1], what: s[2], done: false }; });
+                };
+                function skipSegment() {
+                    if (!segments.length || isAdShowing()) return;
+                    const v = document.querySelector('video');
+                    if (!v || v.seeking || v.paused) return;
+                    if (new URLSearchParams(location.search).get('v') !== segVideo) return;
+                    for (let i = 0; i < segments.length; i++) {
+                        const s = segments[i];
+                        // Each part is skipped once, so seeking back into it plays it
+                        if (s.done || v.currentTime < s.from || v.currentTime > s.to - 0.5) continue;
+                        s.done = true;
+                        const end = isFinite(v.duration) ? Math.min(s.to, v.duration - 0.2) : s.to;
+                        if (end > v.currentTime) {
+                            v.currentTime = end;
+                            if (window.$BRIDGE_NAME) window.$BRIDGE_NAME.notifySkipped(s.what);
+                        }
+                        return;
+                    }
+                }
+
                 function attachVideoListeners() {
                     const v = document.querySelector('video');
                     if (v && v !== attachedVideo) {
@@ -292,6 +338,7 @@ class PlaybackBridge(
                         v.addEventListener('playing', onVideoPlayHandler, false);
                         v.addEventListener('pause', onVideoPauseHandler, false);
                         v.addEventListener('ended', onEndedHandler, false);
+                        v.addEventListener('timeupdate', skipSegment, false);
                         applySettingsToVideo();
                         syncState();
                     }
@@ -384,6 +431,8 @@ class PlaybackBridge(
                     if (window.__ftHideShorts) {
                         rules +=
                             'ytm-reel-shelf-renderer,' +
+                            'grid-shelf-view-model:has(a[href^="/shorts/"]),' +
+                            'ytm-rich-section-renderer:has(a[href^="/shorts/"]),' +
                             'ytm-shorts-lockup-view-model,' +
                             'ytm-pivot-bar-item-renderer:has(.pivot-shorts),' +
                             'ytm-pivot-bar-item-renderer:has(a[href*="/shorts"]),' +
@@ -400,7 +449,7 @@ class PlaybackBridge(
                             'ytm-comments-entry-point-renderer,' +
                             'ytm-comment-teaser-renderer,' +
                             'ytm-video-metadata-carousel-view-model,' +
-                            'yt-video-metadata-carousel-view-model[aria-label="Comments"],' +
+                            'yt-video-metadata-carousel-view-model:has(comments-entry-point-teaser-view-model),' +
                             'video-metadata-carousel-view-model,' +
                             'ytm-item-section-renderer[section-identifier*="comment"],' +
                             'ytm-engagement-panel-section-list-renderer[target-id*="comment"],' +
@@ -669,21 +718,17 @@ class PlaybackBridge(
                     );
                     for (let i = 0; i < dialogs.length; i++) {
                         const dlg = dialogs[i];
-                        const txt = (dlg.innerText || dlg.textContent || '').toLowerCase();
-                        if (txt.includes('continue watching') || txt.includes('still watching') || txt.includes('video paused')) {
-                            const buttons = dlg.querySelectorAll('button, c3-material-button, yt-button-renderer');
-                            for (let j = 0; j < buttons.length; j++) {
-                                const b = buttons[j];
-                                const label = (b.innerText || b.getAttribute('aria-label') || '').trim().toLowerCase();
-                                if (label === 'yes' || label === 'continue' || label === 'ok' || label.includes('continue')) {
-                                    try { b.click(); } catch (e) {}
-                                    if (v && v.paused) {
-                                        try { v.play().catch(function(){}); } catch (e) {}
-                                    }
-                                    return;
-                                }
-                            }
-                        }
+                        const box = dlg.getBoundingClientRect();
+                        if (box.width < 40 || box.height < 40) continue;
+                        // No text matching, so it works in every language: a dialog that shows up
+                        // over a paused video long after the last touch can only be the idle prompt
+                        if (!v || !v.paused || v.ended || window.__ftUserPaused) continue;
+                        if (Date.now() - lastUserTouchMs < 60000) continue;
+                        const buttons = dlg.querySelectorAll('button');
+                        if (!buttons.length) continue;
+                        try { buttons[buttons.length - 1].click(); } catch (e) {}
+                        v.play().catch(function(){});
+                        return;
                     }
                 }
 
@@ -949,6 +994,7 @@ class PlaybackBridge(
                     }
                 };
                 window.__ftSeekTo = function(posMs) {
+                    if (isAdShowing()) { syncState(); return; }
                     const v = document.querySelector('video');
                     if (!v) return;
                     const sec = Math.max(0, posMs / 1000.0);
@@ -960,6 +1006,7 @@ class PlaybackBridge(
                     syncState();
                 };
                 window.__ftSeekBy = function(deltaSec) {
+                    if (isAdShowing()) return;
                     const v = document.querySelector('video');
                     if (!v) return;
                     const target = Math.max(0, (v.currentTime || 0) + deltaSec);
@@ -980,7 +1027,10 @@ class PlaybackBridge(
                         nextBtn.click();
                         return;
                     }
-                    const nextLink = document.querySelector('ytm-compact-video-renderer a[href*="/watch?v="]');
+                    // The class names and list below don't depend on YouTube's language
+                    const nextLink = document.querySelector(
+                        '.related-items-container a[href^="/watch"], ytm-compact-video-renderer a[href*="/watch?v="]'
+                    );
                     if (nextLink) nextLink.click();
                 };
                 window.__ftPrev = function() {
@@ -1027,6 +1077,12 @@ class PlaybackBridge(
                 }
 
                 document.addEventListener('click', function(e) {
+                    if (pressed) {
+                        pressed = false;
+                        e.preventDefault();
+                        e.stopImmediatePropagation();
+                        return;
+                    }
                     const t = e.target && e.target.closest ? e.target : null;
                     if (!t || !window.FreeTubeBrowse) return;
                     if (t.closest('.search-bar-entry-point-primary-button, .topbar-button-search-button')) {
@@ -1044,6 +1100,43 @@ class PlaybackBridge(
                         e.stopImmediatePropagation();
                         window.FreeTubeBrowse.onVideoSelected(u.href);
                     }
+                }, true);
+
+                // Long-press on a video: the app shows play and download options
+                let pressTimer = 0;
+                let pressed = false;
+                let pressX = 0;
+                let pressY = 0;
+                document.addEventListener('touchstart', function(e) {
+                    pressed = false;
+                    clearTimeout(pressTimer);
+                    if (e.touches.length !== 1 || !e.target.closest) return;
+                    const link = e.target.closest('a[href^="/watch"], a[href^="/shorts/"]');
+                    if (!link) return;
+                    pressX = e.touches[0].clientX;
+                    pressY = e.touches[0].clientY;
+                    pressTimer = setTimeout(function() {
+                        pressed = true;
+                        const card = link.closest(
+                            'ytm-media-item, ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-shorts-lockup-view-model'
+                        ) || link;
+                        const head = card.querySelector('h3, h4, [role="heading"]');
+                        const title = ((head && head.innerText) || link.getAttribute('aria-label') || '').trim();
+                        window.FreeTubeBrowse.onLongPress(new URL(link.href, location.origin).href, title);
+                    }, 480);
+                }, { passive: true, capture: true });
+                document.addEventListener('touchmove', function(e) {
+                    const t = e.touches[0];
+                    if (Math.abs(t.clientX - pressX) > 10 || Math.abs(t.clientY - pressY) > 10) clearTimeout(pressTimer);
+                }, { passive: true, capture: true });
+                ['touchend', 'touchcancel'].forEach(function(evt) {
+                    document.addEventListener(evt, function(e) {
+                        clearTimeout(pressTimer);
+                        if (pressed && e.cancelable) e.preventDefault();
+                    }, { passive: false, capture: true });
+                });
+                document.addEventListener('contextmenu', function(e) {
+                    if (e.target.closest && e.target.closest('a[href]')) e.preventDefault();
                 }, true);
 
                 window.__ftGoTab = function(cls, url) {
@@ -1069,6 +1162,8 @@ class PlaybackBridge(
                     if (hideShorts) {
                         rules +=
                             'ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model,' +
+                            'grid-shelf-view-model:has(a[href^="/shorts/"]),' +
+                            'ytm-rich-section-renderer:has(a[href^="/shorts/"]),' +
                             'ytm-rich-section-renderer:has(ytm-reel-shelf-renderer),' +
                             'ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model),' +
                             'ytm-rich-item-renderer:has(a[href^="/shorts/"]),' +

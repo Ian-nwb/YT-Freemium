@@ -5,6 +5,11 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 ## Features
 - **Native App Shell:** Native top bar, bottom navigation (Home, Shorts, Subscriptions, You), pull-to-refresh, offline screen, and a search screen with suggestions and history. The website's own header and tab bar are hidden.
 - **Live Mini Player:** Pull the video down (or press Back) to keep watching in a floating player while you browse. Drag it to any corner, double-tap to resize, push it off the side to tuck it away, or throw it down to close.
+- **SponsorBlock:** Skips sponsors, self-promotion, subscribe reminders, intros and end cards. Uses [SponsorBlock](https://sponsor.ajay.app) data, licensed CC BY-NC-SA 4.0.
+- **Offline Player:** Downloads play in the background with a queue, lock-screen controls, thumbnails, fullscreen, and resume where you left off.
+- **Mobile Data Profile:** Use 480p, 360p or Audio Only automatically on mobile data.
+- **Long-Press to Download:** Hold a video in the feed to play, download or share it.
+- **Daily Shorts Limit:** 15, 30 or 60 minutes a day.
 - **Rotation:** Turn the phone sideways for fullscreen and upright to leave it, like the YouTube app.
 - **No Preview Autoplay:** Stops videos from playing by themselves in the feed (toggle in the floating button).
 - **Background & Screen-Off Playback:** Keeps audio playing when switching apps or locking the screen via a foreground media service.
