@@ -14,9 +14,9 @@ C=out/checks.txt
 st(){ js watch "(()=>{const v=document.querySelector('video');return '$1: paused='+v.paused+' t='+v.currentTime.toFixed(1)+' muted='+v.muted+' rate='+v.playbackRate+' pip='+document.documentElement.className})()" >> $C; adb shell dumpsys activity services $P | grep -E "isForeground|ServiceRecord" | tr '\n' ' ' >> $C; echo >> $C; }
 node ci/cdp.mjs 9222 m.youtube ci/rules.js > out/rules.txt
 view "https://www.youtube.com/results?search_query=lofi"; sleep 13
-js results "(()=>{const d=document.createElement('div');d.id='fakechips';d.style.cssText='position:sticky;top:48px;height:48px;background:#0a0;z-index:5;font-size:24px;color:#fff';d.textContent='FAKE CHIP BAR';const p=document.querySelector('.page-container');p.prepend(d);return 'added'})()" >> $C
-adb shell input swipe 540 1700 540 700 300; sleep 3; shot 01-chips; js results "'chip top='+document.querySelector('#fakechips').getBoundingClientRect().top+' scroll='+scrollY" >> $C
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
+js results "(()=>{const h=document.createElement('div');h.className='rich-grid-sticky-header';const d=document.createElement('ytm-feed-filter-chip-bar-renderer');d.id='fk';d.style.cssText='height:48px;background:#0a0;display:block;color:#fff';d.textContent='TEST CHIP BAR';h.append(d);document.querySelector('.page-container').prepend(h);const r='chips top='+d.getBoundingClientRect().top;d.className='filter-chip-bar-out';const o=getComputedStyle(d).top;d.className='filter-chip-bar-in';return r+' out='+o})()" >> $C
+adb shell input swipe 540 1700 540 700 300; sleep 3; shot 01-chips
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 14; node ci/cdp.mjs 9222 list >> $C
 node ci/cdp.mjs 9222 watch ci/fake.js >> $C; sleep 2
 js watch "window.__log=[];const v0=document.querySelector('video');['pause','play'].forEach(e=>v0.addEventListener(e,()=>__log.push(e)));addEventListener('resize',()=>__log.push('resize '+innerWidth+'x'+innerHeight));document.querySelector('.ytp-cued-thumbnail-overlay')?.remove();document.querySelector('.ytp-large-play-button')?.remove();1"
 js watch "const u=document.createElement('div');u.className='ytp-unmute';document.querySelector('#movie_player').append(u);document.querySelector('video').muted=true;new Promise(r=>setTimeout(()=>{const x='unmute: muted='+document.querySelector('video').muted+' prompt='+getComputedStyle(u).display;u.remove();r(x)},2500))" >> $C

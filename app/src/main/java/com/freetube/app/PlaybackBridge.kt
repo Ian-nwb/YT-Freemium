@@ -87,7 +87,8 @@ class PlaybackBridge(
             "'ytm-mobile-topbar-renderer, .mobile-topbar-header-background, ytm-pivot-bar-renderer" +
                 "{ display: none !important; }\\n" +
                 "ytm-app { padding-top: 0 !important; padding-bottom: 0 !important; }\\n" +
-                "ytm-feed-filter-chip-bar-renderer, .chip-bar, .sticky-chip-bar, ytm-chip-cloud-renderer.sticky { top: 0 !important; }\\n" +
+                ".rich-grid-sticky-header ytm-feed-filter-chip-bar-renderer:not(.filter-chip-bar-out) { top: 0 !important; }\\n" +
+                "ytm-engagement-panel { top: 0 !important; }\\n" +
                 ".player-container.sticky-player { top: 0 !important; }\\n" +
                 "* { -webkit-tap-highlight-color: transparent !important; }\\n" +
                 "a, button, img, h2, h3, h4 { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }\\n'"
@@ -1043,28 +1044,6 @@ class PlaybackBridge(
                         window.FreeTubeBrowse.onVideoSelected(u.href);
                     }
                 }, true);
-
-                // Bars like the topic chips stick below the website's header. That header is hidden, so
-                // anything still leaving room for it is moved up to the real top.
-                function closeHeaderGap() {
-                    const seen = document.elementsFromPoint(innerWidth / 2, 50)
-                        .concat(document.elementsFromPoint(24, 50), document.elementsFromPoint(innerWidth / 2, 70));
-                    for (let i = 0; i < seen.length; i++) {
-                        for (let el = seen[i]; el && el !== document.body; el = el.parentElement) {
-                            const cs = getComputedStyle(el);
-                            if (cs.position !== 'sticky' && cs.position !== 'fixed') continue;
-                            const top = parseFloat(cs.top);
-                            if (top >= 40 && top <= 60) el.style.setProperty('top', '0px', 'important');
-                        }
-                    }
-                }
-                let gapQueued = false;
-                window.addEventListener('scroll', function() {
-                    if (gapQueued) return;
-                    gapQueued = true;
-                    closeHeaderGap();
-                    setTimeout(function() { gapQueued = false; closeHeaderGap(); }, 200);
-                }, { passive: true });
 
                 window.__ftGoTab = function(cls, url) {
                     const tab = document.querySelector('.pivot-bar-item-tab.' + cls);

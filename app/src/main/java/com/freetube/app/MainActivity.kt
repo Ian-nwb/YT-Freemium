@@ -529,7 +529,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleExternalLink(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase()
         if (scheme == "intent" || scheme == "vnd.youtube") return true
-        if ((scheme == "https" || scheme == "http") && YouTubeUrls.isInAppHost(uri.host)) return false
+        if ((scheme == "https" || scheme == "http") && YouTubeUrls.staysInApp(uri)) return false
         try {
             launchAway(Intent(Intent.ACTION_VIEW, uri))
         } catch (_: Exception) {
@@ -1024,7 +1024,10 @@ class MainActivity : AppCompatActivity() {
                     openUrl(url)
                     return true
                 }
-                return handleExternalLink(uri)
+                val leaving = handleExternalLink(uri)
+                // The video itself led elsewhere: don't leave an empty player behind
+                if (leaving && !isVideoUrl(webView.url.orEmpty())) closePlayer()
+                return leaving
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
