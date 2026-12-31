@@ -127,7 +127,7 @@ class DownloadProgress(private val hasSeparateAudio: Boolean) {
     data class Reading(val percent: Int, val detail: String)
 
     /** Null when the line says nothing about progress. */
-    fun read(line: String, etaSeconds: Long): Reading? {
+    fun read(line: String): Reading? {
         ITEM.find(line)?.let {
             item = it.groupValues[1].toInt()
             items = it.groupValues[2].toInt()
@@ -153,6 +153,7 @@ class DownloadProgress(private val hasSeparateAudio: Boolean) {
             else -> 100f * VIDEO_SHARE + raw * (1f - VIDEO_SHARE)
         }.toInt().coerceIn(0, 99)
         best = maxOf(best, current)
+        val etaSeconds = ETA.find(line)?.groupValues?.get(1)?.split(":")?.fold(0L) { sum, n -> sum * 60 + n.toLong() } ?: 0L
         val eta = if (etaSeconds in 1..35999) " • " + formatEta(etaSeconds) else ""
         return Reading(overall(best), prefix() + "Downloading" + eta)
     }
@@ -169,6 +170,7 @@ class DownloadProgress(private val hasSeparateAudio: Boolean) {
         const val VIDEO_SHARE = 0.9f
         val PERCENT = Regex("""(\d+(?:\.\d+)?)%""")
         val ITEM = Regex("""Downloading (?:item|video) (\d+) of (\d+)""")
+        val ETA = Regex("""ETA (\d+(?::\d+)+)""")
         val WAITING = Regex("""Sleeping (\d+)(?:\.\d+)? seconds as required""")
         val CONVERTING = listOf("[ExtractAudio]", "[Merger]", "[Fixup", "[Metadata]")
     }
