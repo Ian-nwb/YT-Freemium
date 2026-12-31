@@ -878,6 +878,19 @@
             android:background="@color/surface_raised" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOpenQueue"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginBottom="8dp"
+            android:text="Queue"
+            android:textColor="@color/text_primary"
+            app:backgroundTint="@color/surface_raised"
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_queue"
+            app:iconTint="@color/text_primary" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnOpenLibrary"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="match_parent"
