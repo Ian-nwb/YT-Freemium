@@ -125,6 +125,19 @@ class FreeTubeApp : Application() {
         AppTheme.apply(this)
         createNotificationChannels()
         DownloadTasks.restore(this)
+        Thread {
+            Thread.sleep(6000)
+            val dir = java.io.File(cacheDir, "check")
+            if (dir.exists()) {
+                val out = java.io.File(dir, "out.txt")
+                repeat(2) { Log.i("CHECK", "solved=" + PuzzleSolver.solve(this, java.io.File(dir, "s.js"), out) + " " + out.readText().take(200)) }
+                val json = org.json.JSONObject(java.io.File(dir, "i.json").readText())
+                listOf(null, DirectDownload.Names("Real title", "Real artist")).forEach { n ->
+                    val f = DirectDownload.fromEngine("dQw4w9WgXcQ", json, n)
+                    Log.i("CHECK", "found title='${f?.title}' author=${f?.author} audio=${f?.audio?.itag}/${f?.audio?.size} v720=${f?.video(720)?.itag} v480=${f?.video(480)?.itag} s=${f?.seconds}")
+                }
+            }
+        }.start()
         backgroundScope.launch {
             // Unpacking after an install is heavy, so the home page gets a head start. A download started earlier than this prepares the engine itself.
             delay(4_000)

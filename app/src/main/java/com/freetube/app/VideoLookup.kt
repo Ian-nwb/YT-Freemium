@@ -51,6 +51,7 @@ object VideoLookup {
             else -> false
         }
 
+    @Synchronized
     fun prefetch(app: Application, url: String) {
         val id = YouTubeUrls.videoId(url) ?: return
         val known = asked[id]

@@ -62,7 +62,6 @@ object DirectDownload {
 
     fun find(app: Application, id: String): Found {
         val asked = SystemClock.elapsedRealtime()
-        if (File(app.cacheDir, "refuse").exists()) throw IOException("Sign in to confirm you’re not a bot")
         val client = client(app) ?: throw IOException("This engine no longer has a quick way")
         val body = JSONObject()
             .put("context", JSONObject().put("client", client.fields))
