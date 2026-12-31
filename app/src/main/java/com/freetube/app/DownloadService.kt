@@ -45,6 +45,10 @@ class DownloadService : Service() {
         const val ACTION_CANCEL = "com.freetube.app.ACTION_CANCEL_DOWNLOAD"
         const val ACTION_UPDATE_YTDLP = "com.freetube.app.ACTION_UPDATE_YTDLP"
 
+        /** All that people need to know while a download waits; the log has the details. */
+        const val GETTING_READY = "Getting ready"
+        const val SLOWER = "Taking longer than usual"
+
         const val EXTRA_TASK_ID = "extra_task_id"
         const val EXTRA_URL = "extra_url"
         const val EXTRA_TITLE = "extra_title"
@@ -324,7 +328,7 @@ class DownloadService : Service() {
 
     private fun executeDownload(job: DownloadTask, item: Item, route: Route, lookup: File?) {
         val progress = DownloadProgress(hasSeparateAudio = !job.isAudio)
-        report(job, 0, if (route == Route.FULL) "Trying another way" else "Finding the video")
+        report(job, 0, if (route == Route.FULL) SLOWER else GETTING_READY)
         FreeTubeApp.whileEngineInUse {
             if (job.id in cancelled) throw InterruptedException()
             EngineRunner.run(application, buildRequest(job, item, route, lookup), job.id) { line ->
@@ -356,14 +360,14 @@ class DownloadService : Service() {
         }
         // Only for builds without an engine of their own, which start with a very old one
         if (DownloadEngine.installedVersion(application) == null) {
-            report(job, -1, "Updating the download engine (first time only)")
+            report(job, -1, GETTING_READY)
             FreeTubeApp.ensureYtDlUpdated(application, force = false)
         }
     }
 
     /** Leaves the finished file in the item's folder. */
     private fun download(job: DownloadTask, item: Item) {
-        report(job, 0, "Finding the video")
+        report(job, 0, GETTING_READY)
         val id = item.id ?: return downloadWithEngine(job, item, null, false)
         // YouTube now and then refuses the file it has just pointed to. New addresses usually help, and
         // the parts that did arrive are kept.
@@ -422,7 +426,7 @@ class DownloadService : Service() {
             val left = until - SystemClock.elapsedRealtime()
             if (left <= 0) return
             if (job.id in cancelled) throw InterruptedException()
-            report(job, 0, "YouTube asks to wait ${(left + 999) / 1000}s")
+            report(job, 0, if (slowBecause.containsKey(job.id)) SLOWER else GETTING_READY)
             Thread.sleep(left.coerceAtMost(250))
         }
     }
@@ -481,7 +485,7 @@ class DownloadService : Service() {
     }
 
     private fun downloadWithEngine(job: DownloadTask, item: Item, lookup: File?, lookupFailed: Boolean) {
-        report(job, 0, "Finding the video")
+        report(job, 0, GETTING_READY)
         prepareEngine(job)
         // yt-dlp joins video and sound itself, so it needs the converter from the start
         if (!job.isAudio) FreeTubeApp.ensureFfmpeg(application)
@@ -494,7 +498,7 @@ class DownloadService : Service() {
         val error = attempt(job, item, Route.FULL) ?: return
         // The update waits for the other downloads, so skip it when one was just done or can't help
         if (!DownloadErrors.isNetworkLimit(error.message) && !FreeTubeApp.updatedRecently(application)) {
-            report(job, -1, "Updating the download engine")
+            report(job, -1, SLOWER)
             if (FreeTubeApp.ensureYtDlUpdated(application, force = true) == DownloadEngine.Update.DONE) {
                 attempt(job, item, Route.FULL)?.let { throw it }
                 return
@@ -525,7 +529,7 @@ class DownloadService : Service() {
         if (!job.isAudio) return
         val source = item.folder.listFiles()?.firstOrNull { it.extension.lowercase() in AUDIO_SOURCES && it.length() > 0 }
             ?: throw IOException("No output file produced")
-        report(job, 99, "Converting")
+        report(job, 99, "Finishing")
         FreeTubeApp.ensureFfmpeg(application)
         val info = try {
             JSONObject(item.folder.listFiles()!!.first { it.extension == "meta" }.readLines().last())
@@ -563,7 +567,7 @@ class DownloadService : Service() {
         // Can be there already when the app was closed just before saving
         if (finishedFile(job, item) == null) download(job, item)
         val file = finishedFile(job, item) ?: throw IOException("No output file produced")
-        report(job, 99, "Saving")
+        report(job, 99, "Finishing")
         // The id is only in the temporary name
         val name = file.nameWithoutExtension.replace(ID_SUFFIX, "").ifBlank { item.id ?: "video" }
         val saved = save(file, "${item.namePrefix}$name.${job.format}", job.format)
@@ -577,16 +581,15 @@ class DownloadService : Service() {
     private fun runDownload(job: DownloadTask) {
         val tempDir = DownloadTasks.folder(this, job.id).apply { mkdirs() }
         val started = SystemClock.elapsedRealtime()
-        report(job, -1, "Preparing")
+        report(job, -1, GETTING_READY)
         try {
             val summary = if (job.isPlaylist) runPlaylist(job, tempDir) else {
                 val saved = process(job, Item(job.url, YouTubeUrls.videoId(job.url), File(tempDir, "one")))
                 "$saved is in ${folderFor(job.format)}"
             }
             DownloadTasks.remove(job.id)
-            val times = if (job.isPlaylist) null else timesOf(job, started)
-            Log.i("DownloadService", "${job.label}: $times")
-            notifyResult("${job.label} saved", summary, times)
+            if (!job.isPlaylist) Log.i("DownloadService", "${job.label}: ${timesOf(job, started)}")
+            notifyResult("${job.label} saved", summary)
             statusListener?.invoke("Saved: $summary")
         } catch (e: Exception) {
             if (job.id in cancelled) return
@@ -601,7 +604,7 @@ class DownloadService : Service() {
         }
     }
 
-    /** Shown when the notification is expanded, to tell a slow network from a slow phone. */
+    /** For the log, to tell a slow network from a slow phone. */
     private fun timesOf(job: DownloadTask, started: Long): String {
         val end = SystemClock.elapsedRealtime()
         val found = foundAt[job.id] ?: started
@@ -615,7 +618,7 @@ class DownloadService : Service() {
     private fun runPlaylist(job: DownloadTask, tempDir: File): String {
         val list = File(tempDir, "list.json")
         if (list.length() == 0L) {
-            report(job, -1, "Reading the playlist")
+            report(job, -1, GETTING_READY)
             prepareEngine(job)
             val request = YoutubeDLRequest(job.url).apply {
                 addOption("--flat-playlist")
@@ -792,15 +795,15 @@ class DownloadService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun notifyResult(title: String, message: String, extra: String? = null) =
-        notificationManager.notify(resultNotificationSeq++, resultNotification(title, message, extra))
+    private fun notifyResult(title: String, message: String) =
+        notificationManager.notify(resultNotificationSeq++, resultNotification(title, message))
 
-    private fun resultNotification(title: String, message: String, extra: String? = null): Notification =
+    private fun resultNotification(title: String, message: String): Notification =
         NotificationCompat.Builder(this, FreeTubeApp.CHANNEL_DOWNLOAD)
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle(title)
             .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(message, extra).joinToString("\n")))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openDownloads())
             .setAutoCancel(true)
             .build()

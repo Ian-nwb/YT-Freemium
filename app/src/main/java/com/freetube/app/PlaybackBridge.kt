@@ -254,6 +254,178 @@ class PlaybackBridge(
                     syncState();
                 }
 
+                // YouTube moves on to the next video by itself, but now and then its countdown never
+                // finishes, or the next video opens and stays paused. This steps in only then.
+                const NEXT_AFTER_MS = 13000;
+                let endedId = '';
+                let endedAt = 0;
+                let nextTries = 0;
+                let movedAt = 0;
+                let lastNudge = 0;
+                let lastPlayerTouchMs = 0;
+                let autoplayOn = true;
+                origDocAdd.call(document, 'touchstart', function(e) {
+                    const box = document.querySelector('#player-container-id, .player-container, video');
+                    const t = e.touches[0];
+                    if (box && t && t.clientY <= box.getBoundingClientRect().bottom) lastPlayerTouchMs = Date.now();
+                }, { passive: true, capture: true });
+
+                function keepAutoplayGoing() {
+                    const v = document.querySelector('video');
+                    const now = Date.now();
+                    if (!v || location.pathname !== '/watch' || window.__ftClosed || window.__ftStopAtEnd || window.__ftLoop) {
+                        endedAt = movedAt = 0;
+                        // Meant to stop here, also once the sleep timer has switched itself off
+                        if (v && v.ended) endedId = new URLSearchParams(location.search).get('v') || '';
+                        return;
+                    }
+                    const id = new URLSearchParams(location.search).get('v') || '';
+                    const toggle = document.querySelector('.ytwAutonavToggleButtonHost, .ytp-autonav-toggle-button');
+                    if (toggle) {
+                        const on = toggle.getAttribute('aria-pressed') || toggle.getAttribute('aria-checked');
+                        if (on) autoplayOn = on === 'true';
+                    }
+                    if (v.ended && !isAdShowing() && endedId !== id) {
+                        endedId = id;
+                        endedAt = now;
+                        nextTries = 0;
+                    }
+                    if (!v.ended && !v.paused && endedId === id) {
+                        // Watched again
+                        endedId = '';
+                        endedAt = 0;
+                    }
+                    if (endedAt) {
+                        const inPlaylist = new URLSearchParams(location.search).has('list');
+                        if (id !== endedId) {
+                            endedAt = 0;
+                            endedId = '';
+                            movedAt = now;
+                        } else if (lastPlayerTouchMs > endedAt || (!autoplayOn && !inPlaylist)) {
+                            // Cancelled, or not wanted in the first place
+                            endedAt = 0;
+                        } else if (now - endedAt > NEXT_AFTER_MS + nextTries * 6000) {
+                            nextTries++;
+                            if (nextTries === 1) window.__ftNext(); else openFirstRelated();
+                            if (nextTries >= 2) {
+                                movedAt = now;
+                                endedAt = 0;
+                            }
+                        }
+                    }
+                    if (movedAt) {
+                        const bridge = window.$BRIDGE_NAME;
+                        const allowed = !bridge || typeof bridge.mayAutoResume !== 'function' || bridge.mayAutoResume();
+                        if (now - movedAt > 30000 || window.__ftUserPaused || (v.currentTime > 1 && !v.paused && !isAdShowing())) {
+                            movedAt = 0;
+                        } else if (v.paused && !v.ended && allowed && now - movedAt > 3000 && now - lastNudge > 3000) {
+                            lastNudge = now;
+                            const player = getPlayer();
+                            try { if (player && typeof player.playVideo === 'function') player.playVideo(); } catch (e) {}
+                            v.play().catch(function(){});
+                        }
+                    }
+                }
+                function openFirstRelated() {
+                    const now = new URLSearchParams(location.search).get('v');
+                    const link = Array.from(document.querySelectorAll('ytm-app a[href^="/watch?v="]')).find(function(a) {
+                        return new URLSearchParams(a.getAttribute('href').split('?')[1]).get('v') !== now;
+                    });
+                    if (link) window.__ftOpen(link.getAttribute('href'));
+                }
+
+                // As in the YouTube app, the comments and the description close when pulled down from
+                // anywhere, once they are scrolled to the top. YouTube's own page only does this on
+                // the thin line above them.
+                const PULLABLE = 'ytm-engagement-panel';
+                const pullable = new WeakSet();
+                function closePanel(panel) {
+                    const button = panel.querySelector(
+                        '.engagement-panel-section-list-header-button.close-button button,' +
+                        '[class*="ytVideoTitleHeaderViewModelHeaderB"] button, .ytWebScrimHiddenButton'
+                    );
+                    if (button) button.click();
+                    return Boolean(button);
+                }
+                function openPanel() {
+                    return Array.from(document.querySelectorAll(PULLABLE)).find(function(p) {
+                        const b = p.getBoundingClientRect();
+                        return b.height > 80 && b.top < innerHeight - 40 && getComputedStyle(p).visibility !== 'hidden';
+                    });
+                }
+                window.__ftClosePanel = function() {
+                    const panel = openPanel();
+                    return Boolean(panel && closePanel(panel));
+                };
+                function makePanelsPullable() {
+                    document.querySelectorAll(PULLABLE).forEach(function(panel) {
+                        if (pullable.has(panel)) return;
+                        pullable.add(panel);
+                        let startX = 0, startY = 0, pull = 0, phase = '', sheet = null, points = [];
+                        const letGo = function(close) {
+                            phase = '';
+                            const moved = sheet;
+                            if (!moved) return;
+                            moved.style.transition = 'transform 200ms ease-out';
+                            moved.style.transform = close ? 'translateY(100%)' : 'translateY(0)';
+                            setTimeout(function() {
+                                if (close) closePanel(panel);
+                                setTimeout(function() {
+                                    moved.style.transition = '';
+                                    moved.style.transform = '';
+                                }, close ? 350 : 0);
+                            }, 210);
+                        };
+                        panel.addEventListener('touchstart', function(e) {
+                            phase = '';
+                            if (e.touches.length !== 1) return;
+                            const target = e.target;
+                            // Text fields need their own drags, and the thin line already works
+                            if (target.closest('input, textarea, [contenteditable="true"], .engagement-panel-drag-container,' +
+                                ' .engagement-panel-section-list-header-wrapper')) return;
+                            for (let el = target; el && el !== panel; el = el.parentElement) {
+                                if (el.scrollTop > 0) return;
+                            }
+                            sheet = panel.querySelector('.engagement-panel-section-list-background') || panel;
+                            startX = e.touches[0].clientX;
+                            startY = e.touches[0].clientY;
+                            points = [];
+                            phase = 'maybe';
+                        }, { passive: true });
+                        panel.addEventListener('touchmove', function(e) {
+                            if (!phase) return;
+                            if (e.touches.length !== 1) {
+                                if (phase === 'pulling') letGo(false);
+                                phase = '';
+                                return;
+                            }
+                            const dx = e.touches[0].clientX - startX;
+                            const dy = e.touches[0].clientY - startY;
+                            if (phase === 'maybe') {
+                                if (dy <= 0 || dy < Math.abs(dx) || !e.cancelable) { phase = ''; return; }
+                                phase = 'pulling';
+                                startY += Math.min(dy, 12);
+                                sheet.style.transition = 'none';
+                            }
+                            e.preventDefault();
+                            pull = Math.max(0, e.touches[0].clientY - startY);
+                            sheet.style.transform = 'translateY(' + pull + 'px)';
+                            points.push([e.timeStamp, pull]);
+                            if (points.length > 6) points.shift();
+                        }, { passive: false });
+                        panel.addEventListener('touchend', function() {
+                            if (phase !== 'pulling') { phase = ''; return; }
+                            const first = points[0], last = points[points.length - 1];
+                            const speed = last[0] > first[0] ? (last[1] - first[1]) / (last[0] - first[0]) : 0;
+                            letGo(pull > sheet.offsetHeight * 0.25 || (pull > 30 && speed > 0.5));
+                        }, { passive: true });
+                        panel.addEventListener('touchcancel', function() {
+                            if (phase === 'pulling') letGo(false);
+                            phase = '';
+                        }, { passive: true });
+                    });
+                }
+
                 // Opens a video inside the already loaded page, which skips a full reload
                 window.__ftOpen = function(path) {
                     if (!document.querySelector('ytm-app')) return false;
@@ -963,6 +1135,7 @@ class PlaybackBridge(
                     applyAudioFx();
                     tryAutoSkipAd();
                     preventIdlePause();
+                    keepAutoplayGoing();
                     syncFullscreen();
                     syncCovered();
                     tickCount++;
@@ -1020,6 +1193,7 @@ class PlaybackBridge(
                 };
                 let lastCovered = false;
                 function syncCovered() {
+                    makePanelsPullable();
                     const covered = Array.from(document.querySelectorAll(COVERS)).some(function(el) {
                         const b = el.getBoundingClientRect();
                         const left = Math.max(b.left, 0);

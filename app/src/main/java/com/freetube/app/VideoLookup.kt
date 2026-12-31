@@ -77,7 +77,7 @@ object VideoLookup {
                 }
                 return if (answer.isFresh) answer else Answer.NotAsked
             } catch (_: TimeoutException) {
-                onStage(stages[id] ?: "Finding the video")
+                onStage(stages[id] ?: DownloadService.GETTING_READY)
             } catch (_: ExecutionException) {
                 break
             }
@@ -107,10 +107,9 @@ object VideoLookup {
             e.message.orEmpty()
         }
         quickWayRefused = true
-        if (!FreeTubeApp.isYtDlInitialized) stages[id] = "Unpacking the tools (only after an install)"
+        stages[id] = DownloadService.SLOWER
         val file = File(File(app.cacheDir, "lookup"), "$id.json")
         if (!FreeTubeApp.ensureYtDlInitialized(app)) return Answer.Failed(problem)
-        stages[id] = "Taking the longer way. YouTube said: ${problem.ifBlank { "nothing" }}"
         val names = namer.submit<DirectDownload.Names?> { DirectDownload.names(id) }
         // TV is FULL without everything that isn't needed for a download
         if (listOf(DownloadService.TV_ARGS, DownloadService.FULL_ARGS).none { askEngine(app, id, file, it) }) {
