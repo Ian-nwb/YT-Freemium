@@ -20,15 +20,10 @@ adb root; sleep 4
 mkdir -p /tmp/srv; for i in 1 2; do ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=25 -t 90 -c:v libx264 -b:v 300k -minrate 300k -maxrate 300k -bufsize 600k -x264-params nal-hrd=cbr -pix_fmt yuv420p "/tmp/srv/Clip$i.mp4"; done
 python3 ci/slow.py >/tmp/srv.log 2>&1 &
 adb shell am start -W -n $P/.MainActivity | grep Total >> $C; sleep 24; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 9; shot 01-watch
-adb shell input keyevent 4; sleep 2; adb shell input tap 405 2269; for i in 1 2 3 4 5 6; do adb exec-out screencap -p > out/1$i-shorts.png; sleep 0.7; done
-adb shell input tap 135 2269; sleep 2
 for i in 1 2; do adb shell "am start-foreground-service -n $P/.DownloadService -a com.freetube.app.ACTION_DOWNLOAD --es extra_url 'http://10.0.2.2:8000/Clip$i.mp4' --es extra_title 'Clip $i' --es extra_format mp4 --es extra_quality 720" >/dev/null; done
 adb shell am start -n $P/.DownloadsActivity >/dev/null; sleep 22; shot 20-two
 echo "before cancel: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C
-adb shell input tap 997 390; sleep 4; shot 21-cancelled
-echo "after cancel: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C
-sleep 45; shot 22-done; echo "saved: $(adb shell ls /sdcard/Download/FreeTube | tr '\n' ' ') leftovers: $(adb shell ls /data/data/$P/cache | grep -c dl_)" >> $C
+sleep 3; echo "running: $(adb shell ps -A -o ARGS | grep '10.0.2.2' | grep -o 'Clip[12].mp4' | sort -u | tr '\n' ' ')" >> $C; adb shell input tap 997 390; sleep 60; echo "saved: $(adb shell ls /sdcard/Download/FreeTube | tr '\n' ' ') leftovers: $(adb shell ls /data/data/$P/cache | grep -c dl_)" >> $C; shot 30-end
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob

@@ -15,7 +15,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
-import kotlin.concurrent.write
 
 class FreeTubeApp : Application() {
 
@@ -81,12 +80,21 @@ class FreeTubeApp : Application() {
                     return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
                 }
                 return try {
-                    val status = engineLock.write {
+                    val lock = engineLock.writeLock()
+                    if (force) {
+                        lock.lock()
+                    } else if (!lock.tryLock()) {
+                        // A routine update can wait for another day; downloads should not
+                        return YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+                    }
+                    val status = try {
                         try {
                             YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._NIGHTLY)
                         } catch (_: Exception) {
                             YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel._STABLE)
                         }
+                    } finally {
+                        lock.unlock()
                     }
                     prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
                     status
