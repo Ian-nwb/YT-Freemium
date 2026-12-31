@@ -18,6 +18,8 @@ jobs:
         with: { gradle-version: '8.8' }
       - run: |
           sed -i 's/include("arm64-v8a", "armeabi-v7a")/include("arm64-v8a", "armeabi-v7a", "x86_64")/' app/build.gradle.kts
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#&<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />#' app/src/main/AndroidManifest.xml
           gradle assembleDebug --no-daemon 2>&1 | tee build.log | tail -60; test ${PIPESTATUS[0]} -eq 0
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

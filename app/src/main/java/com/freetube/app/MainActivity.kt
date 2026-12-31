@@ -13,6 +13,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +26,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.OrientationEventListener
 import android.view.View
@@ -44,6 +48,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -139,6 +144,11 @@ class MainActivity : AppCompatActivity() {
 
     private var playbackMode: String = MODE_NORMAL
     private var defaultQuality: String = QUALITY_AUTO
+    private var mobileProfile: String = DATA_SAME
+    private var onMobileData: Boolean = false
+    private var sponsorBlockEnabled: Boolean = true
+    private lateinit var sponsorBlock: SponsorBlock
+    private lateinit var shortsLimit: ShortsLimit
     private var loopEnabled: Boolean = false
     private var autoPipEnabled: Boolean = true
     private var hideShortsEnabled: Boolean = false
@@ -201,6 +211,7 @@ class MainActivity : AppCompatActivity() {
 
         loadPreferences()
         requestRuntimePermissions()
+        setupWatchHelpers()
         setupWebView()
         setupBrowseWebView()
         setupMiniPlayer()
@@ -234,6 +245,8 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         playbackMode = prefs.getString(KEY_PLAYBACK_MODE, MODE_NORMAL) ?: MODE_NORMAL
         defaultQuality = prefs.getString(KEY_DEFAULT_QUALITY, QUALITY_AUTO) ?: QUALITY_AUTO
+        mobileProfile = prefs.getString(KEY_MOBILE_PROFILE, DATA_SAME) ?: DATA_SAME
+        sponsorBlockEnabled = prefs.getBoolean(KEY_SPONSOR_BLOCK, true)
         loopEnabled = prefs.getBoolean(KEY_LOOP, false)
         autoPipEnabled = prefs.getBoolean(KEY_AUTO_PIP, true)
         hideShortsEnabled = prefs.getBoolean(KEY_HIDE_SHORTS, false)
@@ -255,6 +268,8 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
             .putString(KEY_PLAYBACK_MODE, playbackMode)
             .putString(KEY_DEFAULT_QUALITY, defaultQuality)
+            .putString(KEY_MOBILE_PROFILE, mobileProfile)
+            .putBoolean(KEY_SPONSOR_BLOCK, sponsorBlockEnabled)
             .putBoolean(KEY_LOOP, loopEnabled)
             .putBoolean(KEY_AUTO_PIP, autoPipEnabled)
             .putBoolean(KEY_HIDE_SHORTS, hideShortsEnabled)
@@ -432,6 +447,15 @@ class MainActivity : AppCompatActivity() {
                 fun onVideoSelected(url: String) {
                     runOnUiThread {
                         YouTubeUrls.normalize(url)?.let { if (isVideoUrl(it)) playVideo(it) }
+                    }
+                }
+
+                @JavascriptInterface
+                fun onLongPress(url: String, title: String) {
+                    runOnUiThread {
+                        val link = YouTubeUrls.normalize(url) ?: return@runOnUiThread
+                        browseWebView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        showVideoMenu(link, title)
                     }
                 }
 
@@ -777,6 +801,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun playVideo(url: String) {
         val shorts = YouTubeUrls.isShorts(url)
+        if (shorts && shortsLimit.isUsedUp) {
+            showShortsLimit()
+            return
+        }
         val sameVideo = !shorts && playerState != PlayerState.HIDDEN &&
             extractVideoId(url) != null && extractVideoId(url) == extractVideoId(currentUrl)
         setPlayerState(if (shorts) PlayerState.SHORTS else PlayerState.EXPANDED)
@@ -962,6 +990,7 @@ class MainActivity : AppCompatActivity() {
                     if (changed) updatePipParams()
                     if (playing) playerSpinner.visibility = View.GONE
                     syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
+                    if (changed) requestSegments()
                 }
             },
             onUrlChanged = { url, title ->
@@ -969,6 +998,7 @@ class MainActivity : AppCompatActivity() {
                     if (playerState == PlayerState.HIDDEN) return@runOnUiThread
                     currentUrl = url
                     currentTitle = title
+                    requestSegments()
                     updateMiniPlayerUi()
                     refreshPlayerBounds()
                     updateFloatingControlsVisibility()
@@ -1006,7 +1036,20 @@ class MainActivity : AppCompatActivity() {
             onOpenBrowse = { url ->
                 runOnUiThread { YouTubeUrls.normalize(url)?.let { openUrl(it) } }
             },
-            canAutoResume = { audioManager.mode == AudioManager.MODE_NORMAL }
+            canAutoResume = { audioManager.mode == AudioManager.MODE_NORMAL },
+            onSegmentSkipped = { category ->
+                runOnUiThread {
+                    val what = when (category) {
+                        "sponsor" -> "sponsor"
+                        "selfpromo" -> "self-promotion"
+                        "interaction" -> "subscribe reminder"
+                        "intro" -> "intro"
+                        "outro" -> "end cards"
+                        else -> "segment"
+                    }
+                    if (!isInPictureInPictureMode) Toast.makeText(this, "Skipped $what", Toast.LENGTH_SHORT).show()
+                }
+            }
         )
         webView.addJavascriptInterface(bridge, PlaybackBridge.BRIDGE_NAME)
 
@@ -1166,9 +1209,90 @@ class MainActivity : AppCompatActivity() {
         applyConfigToWebView()
     }
 
+    // On mobile data the chosen profile replaces the normal mode and quality
+    private fun activeMode(): String =
+        if (onMobileData && mobileProfile == MODE_AUDIO_ONLY) MODE_AUDIO_ONLY else playbackMode
+
+    private fun activeQuality(): String =
+        if (onMobileData && (mobileProfile == QUALITY_360 || mobileProfile == QUALITY_480)) mobileProfile
+        else defaultQuality
+
+    private val networkWatcher = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            val mobile = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            runOnUiThread {
+                if (mobile != onMobileData) {
+                    onMobileData = mobile
+                    applyConfigToWebView()
+                    updateFloatingControlsVisibility()
+                    updatePipParams()
+                }
+            }
+        }
+    }
+
+    private fun requestSegments() {
+        if (!sponsorBlockEnabled || playerState == PlayerState.HIDDEN || playerState == PlayerState.SHORTS) return
+        extractVideoId(currentUrl)?.let { sponsorBlock.request(it) }
+    }
+
+    private fun setupWatchHelpers() {
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkWatcher)
+        sponsorBlock = SponsorBlock { videoId, segments ->
+            if (sponsorBlockEnabled && videoId.matches(VIDEO_ID)) {
+                webView.evaluateJavascript(
+                    "window.__ftSetSegments && window.__ftSetSegments('$videoId', $segments);", null
+                )
+            }
+        }
+        shortsLimit = ShortsLimit(
+            this,
+            isWatching = { playerState == PlayerState.SHORTS && isPlaying },
+            onReached = {
+                closePlayer()
+                showShortsLimit()
+            }
+        )
+        shortsLimit.start()
+    }
+
+    private fun showShortsLimit() {
+        if (isFinishing || isInPictureInPictureMode) return
+        AlertDialog.Builder(this)
+            .setTitle("That's your Shorts for today")
+            .setMessage("You set a limit of ${shortsLimit.minutes} minutes a day.")
+            .setPositiveButton("Done", null)
+            .setNegativeButton("5 more minutes") { _, _ ->
+                shortsLimit.addFiveMinutes()
+                playVideo(SHORTS_URL)
+            }
+            .show()
+    }
+
+    /** Long-press menu for a video in the feed. */
+    private fun showVideoMenu(url: String, title: String) {
+        val name = title.ifBlank { "YouTube video" }
+        val actions = arrayOf("Play", "Download MP3", "Download MP4 (720p)", "Share")
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> playVideo(url)
+                    1 -> startDownload(url, name, DownloadService.FORMAT_MP3, "best", false)
+                    2 -> startDownload(url, name, DownloadService.FORMAT_MP4, "720", false)
+                    else -> launchAway(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null
+                        )
+                    )
+                }
+            }
+            .show()
+    }
+
     private fun applyConfigToWebView() {
         val js = "window.__ftApplyConfig && window.__ftApplyConfig(" +
-            "'$playbackMode', '$defaultQuality', $loopEnabled, $playbackSpeed, " +
+            "'${activeMode()}', '${activeQuality()}', $loopEnabled, $playbackSpeed, " +
             "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, " +
             "$autoSkipAdsEnabled, $noIdlePauseEnabled, " +
             "$audioFxEnabled, '$eqPreset', $volumeBoost, ${PlaybackService.sleepOnTrackEnd});"
@@ -1181,7 +1305,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val parts = mutableListOf<String>()
-        when (playbackMode) {
+        when (activeMode()) {
             MODE_AUDIO_ONLY -> parts.add("Audio Only")
             MODE_VIDEO_ONLY -> parts.add("Video Only")
         }
@@ -1204,7 +1328,7 @@ class MainActivity : AppCompatActivity() {
         autoPipEnabled &&
             !suppressPip &&
             isPlaying &&
-            playbackMode != MODE_AUDIO_ONLY &&
+            activeMode() != MODE_AUDIO_ONLY &&
             playerState != PlayerState.HIDDEN &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
@@ -1455,6 +1579,57 @@ class MainActivity : AppCompatActivity() {
             autoSkipAdsEnabled = checked
             savePreferences()
             applyConfigToWebView()
+        }
+
+        view.findViewById<Chip>(R.id.chipSponsorBlock).apply {
+            isChecked = sponsorBlockEnabled
+            setOnCheckedChangeListener { _, checked ->
+                sponsorBlockEnabled = checked
+                savePreferences()
+                if (checked) requestSegments()
+                else webView.evaluateJavascript("window.__ftSetSegments && window.__ftSetSegments('', []);", null)
+            }
+        }
+
+        view.findViewById<ChipGroup>(R.id.chipGroupMobileData).apply {
+            check(
+                when (mobileProfile) {
+                    QUALITY_480 -> R.id.chipData480
+                    QUALITY_360 -> R.id.chipData360
+                    MODE_AUDIO_ONLY -> R.id.chipDataAudio
+                    else -> R.id.chipDataSame
+                }
+            )
+            setOnCheckedStateChangeListener { _, ids ->
+                mobileProfile = when (ids.firstOrNull() ?: return@setOnCheckedStateChangeListener) {
+                    R.id.chipData480 -> QUALITY_480
+                    R.id.chipData360 -> QUALITY_360
+                    R.id.chipDataAudio -> MODE_AUDIO_ONLY
+                    else -> DATA_SAME
+                }
+                savePreferences()
+                applyConfigToWebView()
+                updateFloatingControlsVisibility()
+            }
+        }
+
+        view.findViewById<ChipGroup>(R.id.chipGroupShortsLimit).apply {
+            check(
+                when (shortsLimit.minutes) {
+                    15 -> R.id.chipShorts15
+                    30 -> R.id.chipShorts30
+                    60 -> R.id.chipShorts60
+                    else -> R.id.chipShortsOff
+                }
+            )
+            setOnCheckedStateChangeListener { _, ids ->
+                shortsLimit.minutes = when (ids.firstOrNull() ?: return@setOnCheckedStateChangeListener) {
+                    R.id.chipShorts15 -> 15
+                    R.id.chipShorts30 -> 30
+                    R.id.chipShorts60 -> 60
+                    else -> 0
+                }
+            }
         }
 
         chipNoIdlePause.isChecked = noIdlePauseEnabled
@@ -1790,6 +1965,9 @@ class MainActivity : AppCompatActivity() {
         uiHandler.removeCallbacksAndMessages(null)
         search.release()
         mini.release()
+        sponsorBlock.release()
+        shortsLimit.stop()
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkWatcher)
         tilt.disable()
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         PlaybackService.mediaCommandListener = null
@@ -1807,6 +1985,7 @@ class MainActivity : AppCompatActivity() {
         private const val SIGN_IN_URL =
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=" +
                 "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"
+        private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
         private const val BLANK = "about:blank"
         private val URL_REGEX = Regex("""https?://\S+""")
 
@@ -1820,6 +1999,9 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_HIDE_RELATED = "hide_related_enabled"
         private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads_enabled"
         private const val KEY_NO_IDLE_PAUSE = "no_idle_pause_enabled"
+        private const val KEY_MOBILE_PROFILE = "mobile_data_profile"
+        private const val KEY_SPONSOR_BLOCK = "sponsor_block_enabled"
+        private const val DATA_SAME = "same"
         private const val KEY_NO_PREVIEW = "no_preview_enabled"
         private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
         private const val KEY_SCREEN_LOCK_ENABLED = "screen_lock_opt_in"

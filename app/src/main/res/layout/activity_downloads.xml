@@ -8,6 +8,7 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/downloadsHeader"
         android:layout_width="match_parent"
         android:layout_height="52dp"
         android:background="@color/surface_dark"
@@ -45,15 +46,17 @@
     <FrameLayout
         android:id="@+id/videoPlayerContainer"
         android:layout_width="match_parent"
-        android:layout_height="220dp"
+        android:layout_height="@dimen/offline_video_height"
         android:background="#000000"
         android:visibility="gone">
 
-        <VideoView
-            android:id="@+id/offlineVideoView"
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/offlinePlayerView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_gravity="center" />
+            android:keepScreenOn="true"
+            app:resize_mode="fit"
+            app:show_buffering="when_playing" />
 
         <ImageButton
             android:id="@+id/btnCloseVideo"
@@ -67,25 +70,30 @@
             app:tint="@color/text_primary" />
     </FrameLayout>
 
-    <TextView
-        android:id="@+id/tvEmpty"
+    <FrameLayout
+        android:id="@+id/downloadsList"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:padding="24dp"
-        android:text="No downloads yet.\nSaved MP3 and MP4 files appear here."
-        android:textColor="@color/text_secondary"
-        android:textSize="14sp"
-        android:visibility="gone" />
+        android:layout_weight="1">
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerDownloads"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingVertical="8dp" />
+        <TextView
+            android:id="@+id/tvEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:padding="24dp"
+            android:text="No downloads yet.\nSaved MP3 and MP4 files appear here."
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerDownloads"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingVertical="8dp" />
+    </FrameLayout>
 
     <LinearLayout
         android:id="@+id/audioPlayerBar"
@@ -115,12 +123,30 @@
                 android:textStyle="bold" />
 
             <ImageButton
+                android:id="@+id/btnAudioPrevious"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Previous"
+                android:src="@drawable/ic_skip_previous"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
                 android:id="@+id/btnAudioPlayPause"
                 android:layout_width="40dp"
                 android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="Play or Pause"
                 android:src="@drawable/ic_pause"
+                app:tint="@color/text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnAudioNext"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Next"
+                android:src="@drawable/ic_skip_next"
                 app:tint="@color/text_primary" />
 
             <ImageButton

@@ -1,0 +1,4 @@
+(async()=>{const v=document.querySelector('video');const sr=8000,sec=120,n=sr*sec,b=new ArrayBuffer(44+n),d=new DataView(b);const w=(o,s)=>[...s].forEach((c,i)=>d.setUint8(o+i,c.charCodeAt(0)));
+w(0,'RIFF');d.setUint32(4,36+n,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,1,true);d.setUint32(24,sr,true);d.setUint32(28,sr,true);d.setUint16(32,1,true);d.setUint16(34,8,true);w(36,'data');d.setUint32(40,n,true);for(let i=0;i<n;i++)d.setUint8(44+i,128+20*Math.sin(i/6));
+v.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));window.__ftUserPaused=false;await v.play();
+window.__ftSetSegments(new URLSearchParams(location.search).get('v'),[[3,60,'sponsor'],[80,90,'intro']]);const log=[];for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,800));log.push(v.currentTime.toFixed(1))}v.currentTime=10;await new Promise(r=>setTimeout(r,1500));log.push('after seeking back: '+v.currentTime.toFixed(1));return 'skip times '+log.join(' ')})()

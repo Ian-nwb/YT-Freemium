@@ -47,6 +47,7 @@ class DownloadService : Service() {
         private const val PROGRESS_NOTIFICATION_ID = 2001
         private var resultNotificationSeq = 2100
         private val PERCENT_REGEX = Regex("""(\d+(?:\.\d+)?)%""")
+        private val ID_SUFFIX = Regex("""\s*\[([A-Za-z0-9_-]{11})]$""")
         private const val NOTIFY_THROTTLE_MS = 400L
 
         @Volatile
@@ -177,7 +178,7 @@ class DownloadService : Service() {
             // Keeps Filipino, Japanese, emoji etc. in names, only dropping characters storage rejects
             addOption("--windows-filenames")
             val name = if (job.isPlaylist) "%(playlist_index)s - %(title).150B" else "%(title).160B"
-            addOption("-o", "${tempDir.absolutePath}/$name.%(ext)s")
+            addOption("-o", "${tempDir.absolutePath}/$name [%(id)s].%(ext)s")
 
             if (job.format == FORMAT_MP3) {
                 addOption("-x")
@@ -185,11 +186,16 @@ class DownloadService : Service() {
                 addOption("--audio-quality", "0")
                 addOption("--embed-metadata")
             } else {
-                val formatSpec = when (job.quality) {
-                    "480" -> "bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best"
-                    "720" -> "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best"
-                    else -> "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best"
+                // H.264 plays on every phone. YouTube's VP9 and AV1 versions, the only ones above
+                // 1080p, stay as a fallback because older phones can't decode them.
+                val limit = when (job.quality) {
+                    "480" -> "[height<=480]"
+                    "720" -> "[height<=720]"
+                    else -> ""
                 }
+                val formatSpec = "bestvideo$limit[vcodec^=avc1]+bestaudio[ext=m4a]/" +
+                    "bestvideo$limit[ext=mp4]+bestaudio[ext=m4a]/" +
+                    "bestvideo$limit+bestaudio/best$limit/best"
                 addOption("-f", formatSpec)
                 addOption("--merge-output-format", "mp4")
             }
@@ -284,7 +290,11 @@ class DownloadService : Service() {
             var savedCount = 0
             var lastSavedName = ""
             for (file in outputFiles) {
-                lastSavedName = saveToDownloads(file, targetExt)
+                // The id is only in the temporary name, to match each file with its thumbnail
+                val videoId = ID_SUFFIX.find(file.nameWithoutExtension)?.groupValues?.get(1)
+                val cleanName = file.nameWithoutExtension.replace(ID_SUFFIX, "").ifBlank { videoId ?: "video" }
+                lastSavedName = saveToDownloads(file, "$cleanName.${file.extension}", targetExt)
+                if (videoId != null) Thumbnails.save(this, videoId, lastSavedName)
                 savedCount++
             }
 
@@ -319,9 +329,8 @@ class DownloadService : Service() {
         return errorLine.trim().take(160)
     }
 
-    private fun saveToDownloads(sourceFile: File, ext: String): String {
+    private fun saveToDownloads(sourceFile: File, cleanName: String, ext: String): String {
         val mimeType = if (ext == "mp3") "audio/mpeg" else "video/mp4"
-        val cleanName = sourceFile.name
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -347,7 +356,9 @@ class DownloadService : Service() {
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
-            return cleanName
+            // Android renames duplicates, e.g. "Song (1).mp3"
+            return resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: cleanName
         } else {
             @Suppress("DEPRECATION")
             val downloadsDir = File(
