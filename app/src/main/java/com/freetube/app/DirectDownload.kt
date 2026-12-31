@@ -28,10 +28,11 @@ object DirectDownload {
 
     class Stream(
         val url: String, val itag: Int, val size: Long, val version: String,
-        val shortSide: Int, val fps: Int, val bitrate: Long
+        val shortSide: Int, val fps: Int, val bitrate: Long, val userAgent: String? = null
     )
 
     class Found(
+        /** The title can be empty when YouTube didn't say. */
         val id: String, val title: String, val author: String?, val seconds: Double,
         val audio: Stream, private val videos: List<Stream>,
         /** On [SystemClock.elapsedRealtime]. YouTube refuses the files before this. */
@@ -103,11 +104,59 @@ object DirectDownload {
         return Found(
             id = id,
             title = details.optString("title").ifBlank { id },
-            author = details.optString("author").takeIf { it.isNotBlank() },
+            author = details.optString("author").removeSuffix(" - Topic").takeIf { it.isNotBlank() },
             seconds = details.optString("lengthSeconds").toDoubleOrNull() ?: 0.0,
             audio = stream(audio),
             videos = videos.map { stream(it) },
             availableAt = SystemClock.elapsedRealtime() + ceil(wait * 1000).toLong()
+        )
+    }
+
+    class Names(val title: String, val author: String?)
+
+    /** From YouTube's public service for embedding videos. Null when the video has embedding turned off. */
+    fun names(id: String): Names? = try {
+        val conn = URL("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D$id")
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = 5_000
+        conn.readTimeout = 5_000
+        val answer = JSONObject(conn.inputStream.use { it.readBytes().decodeToString() })
+        answer.optString("title").takeIf { it.isNotBlank() }
+            ?.let { Names(it, answer.optString("author_name").removeSuffix(" - Topic").takeIf { name -> name.isNotBlank() }) }
+    } catch (e: Exception) {
+        Log.w("DirectDownload", "No names for $id: $e")
+        null
+    }
+
+    /** Takes the files' addresses out of yt-dlp's answer, or null when it holds nothing suitable. */
+    fun fromEngine(id: String, answer: JSONObject, names: Names?): Found? {
+        val formats = answer.optJSONArray("formats").items()
+            .filter { it.optString("protocol") in setOf("https", "http_dash_segments") && it.optLong("filesize") > 0 && it.has("url") }
+        fun JSONObject.isNone(codec: String) = optString(codec, "none") == "none"
+        val audio = formats
+            .filter { it.isNone("vcodec") && it.optString("acodec").startsWith("mp4a") && "drc" !in it.optString("format_id") }
+            .maxWithOrNull(compareBy({ it.optInt("language_preference", -1) }, { it.optDouble("tbr", 0.0) })) ?: return null
+        val videos = formats.filter { it.isNone("acodec") && it.optString("vcodec").startsWith("avc1") }
+        fun convert(f: JSONObject) = Stream(
+            url = f.getString("url"), itag = f.optString("format_id").takeWhile { it.isDigit() }.toIntOrNull() ?: 0,
+            size = f.getLong("filesize"),
+            version = Regex("[?&]lmt=(\\d+)").find(f.getString("url"))?.groupValues?.get(1).orEmpty(),
+            shortSide = minOf(f.optInt("width"), f.optInt("height")), fps = f.optInt("fps"),
+            bitrate = (f.optDouble("tbr", 0.0) * 1000).toLong(),
+            userAgent = f.optJSONObject("http_headers")?.optString("User-Agent")
+        )
+        val waitMs = (audio.optLong("available_at") * 1000 - System.currentTimeMillis()).coerceIn(0, 120_000)
+        return Found(
+            id = id,
+            // The TV player's answer has no title, and yt-dlp then makes one up
+            title = names?.title ?: answer.optString("title").takeUnless { it.startsWith("youtube video #") }.orEmpty(),
+            author = names?.author ?: sequenceOf("artist", "uploader").firstNotNullOfOrNull { key ->
+                if (answer.isNull(key)) null else answer.optString(key).takeIf { it.isNotBlank() }
+            },
+            seconds = answer.optDouble("duration", 0.0),
+            audio = convert(audio),
+            videos = videos.map { convert(it) },
+            availableAt = SystemClock.elapsedRealtime() + waitMs
         )
     }
 
@@ -280,6 +329,7 @@ object DirectDownload {
                 conn.connectTimeout = 5_000
                 conn.readTimeout = 5_000
                 conn.setRequestProperty("Accept-Encoding", "identity")
+                target.stream.userAgent?.let { conn.setRequestProperty("User-Agent", it) }
                 val code = conn.responseCode
                 if (code == 403 || code == 410) {
                     conn.disconnect()

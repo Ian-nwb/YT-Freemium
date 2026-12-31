@@ -22,6 +22,8 @@ object EngineRunner {
 
     private const val KEEP_SPARE_MINUTES = 10L
 
+    private const val SOLVE = "#solve "
+
     // Ends by itself when the app does, because its input closes
     private val BOOT = """
         import sys, json
@@ -35,6 +37,28 @@ object EngineRunner {
             # Keeps the prepared part of YouTube's puzzle, which is most of the work of solving it
             from yt_dlp.extractor.youtube.jsc._builtin.ejs import EJSBaseJCP
             EJSBaseJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+        except Exception:
+            pass
+        try:
+            # The app solves the puzzle with a faster engine, and QuickJS stays as the backup
+            import os, tempfile
+            from yt_dlp.extractor.youtube.jsc._builtin.quickjs import QuickJSJCP
+            with_quickjs = QuickJSJCP._run_js_runtime
+            def with_app(self, script):
+                fd, path = tempfile.mkstemp(suffix='.js')
+                try:
+                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                        f.write(script)
+                    print('$SOLVE' + path, file=sys.__stdout__, flush=True)
+                    if sys.stdin.readline().strip() == 'ok':
+                        with open(path + '.out', encoding='utf-8') as f:
+                            return f.read()
+                finally:
+                    for name in (path, path + '.out'):
+                        if os.path.exists(name):
+                            os.unlink(name)
+                return with_quickjs(self, script)
+            QuickJSJCP._run_js_runtime = with_app
         except Exception:
             pass
         line = sys.stdin.readline()
@@ -109,8 +133,10 @@ object EngineRunner {
         running[id] = process
         try {
             val told = SystemClock.elapsedRealtime()
-            try {
-                process.outputStream.bufferedWriter().use { it.write(JSONArray(request.buildCommand()).toString() + "\n") }
+            val input = process.outputStream.bufferedWriter()
+            fun tell(line: String) = try {
+                input.write(line + "\n")
+                input.flush()
             } catch (e: IOException) {
                 Log.w("EngineRunner", "Process ended early", e) // Its own error text follows below
             }
@@ -124,9 +150,15 @@ object EngineRunner {
             }
             errorReader.start()
             val output = StringBuilder()
-            process.inputStream.bufferedReader().forEachLine {
-                output.append(it).append('\n')
-                onLine(it)
+            tell(JSONArray(request.buildCommand()).toString())
+            process.inputStream.bufferedReader().forEachLine { line ->
+                if (line.startsWith(SOLVE)) {
+                    val script = File(line.removePrefix(SOLVE))
+                    tell(if (PuzzleSolver.solve(app, script, File(script.path + ".out"))) "ok" else "no")
+                } else {
+                    output.append(line).append('\n')
+                    onLine(line)
+                }
             }
             val code = process.waitFor()
             errorReader.join()
@@ -138,6 +170,7 @@ object EngineRunner {
             return output.toString()
         } finally {
             running.remove(id)
+            try { process.outputStream.close() } catch (_: IOException) {}
         }
     }
 

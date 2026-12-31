@@ -11,8 +11,8 @@ android {
         applicationId = "com.freetube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.5.0"
+        versionCode = 24
+        versionName = "2.5.1"
     }
 
     splits {
@@ -78,6 +78,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.javascriptengine:javascriptengine:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
