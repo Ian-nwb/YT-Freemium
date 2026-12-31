@@ -48,7 +48,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -62,6 +61,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import kotlin.math.roundToInt
 
@@ -683,6 +683,7 @@ class MainActivity : AppCompatActivity() {
             (item.getChildAt(0) as ImageView).setImageResource(if (on) iconOn else iconOff)
             item.isSelected = on
         }
+        findViewById<View>(R.id.navShorts).visibility = if (hideShortsEnabled) View.GONE else View.VISIBLE
         mark(R.id.navHome, !shorts && currentTab == Tab.HOME, R.drawable.ic_nav_home_on, R.drawable.ic_nav_home)
         mark(R.id.navShorts, shorts, R.drawable.ic_nav_shorts_on, R.drawable.ic_nav_shorts)
         mark(R.id.navSubs, !shorts && currentTab == Tab.SUBS, R.drawable.ic_nav_subs_on, R.drawable.ic_nav_subs)
@@ -1258,7 +1259,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showShortsLimit() {
         if (isFinishing || isInPictureInPictureMode) return
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("That's your Shorts for today")
             .setMessage("You set a limit of ${shortsLimit.minutes} minutes a day.")
             .setPositiveButton("Done", null)
@@ -1273,7 +1274,7 @@ class MainActivity : AppCompatActivity() {
     private fun showVideoMenu(url: String, title: String) {
         val name = title.ifBlank { "YouTube video" }
         val actions = arrayOf("Play", "Download MP3", "Download MP4 (720p)", "Share")
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(name)
             .setItems(actions) { _, which ->
                 when (which) {
@@ -1649,6 +1650,7 @@ class MainActivity : AppCompatActivity() {
         chipHideShorts.isChecked = hideShortsEnabled
         chipHideShorts.setOnCheckedChangeListener { _, checked ->
             hideShortsEnabled = checked
+            updateNavUi()
             savePreferences()
             applyConfigToWebView()
             injectBrowseScripts()

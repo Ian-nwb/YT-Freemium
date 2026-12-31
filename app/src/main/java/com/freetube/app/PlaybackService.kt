@@ -122,6 +122,7 @@ class PlaybackService : Service() {
     private var isPlaying: Boolean = false
     private var currentPositionMs: Long = 0L
     private var currentDurationMs: Long = 0L
+    private var notifiedDurationMs: Long = 0L
     private var currentSpeed: Float = 1.0f
     private var isForegroundStarted: Boolean = false
 
@@ -197,7 +198,11 @@ class PlaybackService : Service() {
                 val newDur = intent.getLongExtra(EXTRA_DURATION_MS, currentDurationMs)
                 val newSpeed = intent.getFloatExtra(EXTRA_SPEED, 1.0f)
 
-                val notificationChanged = !isForegroundStarted ||
+                // Android only re-reads the length when the notification is posted again. Without
+                // this the lock screen kept the length of the ad that played first, e.g. 15 seconds.
+                val shownDuration = notifiedDurationMs
+                val lengthChanged = newDur > 0L && kotlin.math.abs(newDur - shownDuration) > 1000L
+                val notificationChanged = !isForegroundStarted || lengthChanged ||
                     newTitle != currentTitle ||
                     newPlaying != isPlaying
 
@@ -347,6 +352,7 @@ class PlaybackService : Service() {
     }
 
     private fun showOrUpdateNotification() {
+        notifiedDurationMs = currentDurationMs
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,

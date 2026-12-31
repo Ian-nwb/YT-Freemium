@@ -10,34 +10,22 @@ view(){ adb shell am start -a android.intent.action.VIEW -d "'$1'" $P; }
 adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 C=out/checks.txt
-adb shell appops set $P MANAGE_EXTERNAL_STORAGE allow
-adb shell mkdir -p /sdcard/Download/FreeTube
-for i in 1 2 3; do ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=15 -f lavfi -i sine=frequency=$((300*i)) -t 60 -c:v libx264 -pix_fmt yuv420p -c:a aac "/tmp/Video $i.mp4"; ffmpeg -loglevel error -y -f lavfi -i sine=frequency=$((200*i)) -t 40 "/tmp/Song $i.mp3"; adb push "/tmp/Video $i.mp4" /sdcard/Download/FreeTube/; adb push "/tmp/Song $i.mp3" /sdcard/Download/FreeTube/; done
-adb shell content call --method scan_volume --uri content://media --arg external_primary >/dev/null; sleep 4
-ms(){ adb shell dumpsys media_session | grep -A25 "offline" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-150 | sed "s/^/$1: /" >> $C; }
+ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=5 -f lavfi -i sine=frequency=400 -t 120 -c:v libx264 -g 5 -pix_fmt yuv420p -b:v 20k -c:a aac -b:a 16k -movflags +faststart /tmp/t.mp4
+python3 -c "import base64;s=open('ci/seek.js').read().replace('@@B64@@',base64.b64encode(open('/tmp/t.mp4','rb').read()).decode());open('ci/seek2.js','w').write(s)"
+dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-110 | sed "s/^/$1: /" >> $C; }
 adb shell am start -W -n $P/.MainActivity; sleep 18; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-view "https://www.youtube.com/results?search_query=lofi"; sleep 13
-adb shell input swipe 540 1200 540 1200 900; sleep 3; shot 01-longpress; adb shell input keyevent 4; sleep 1
-adb shell input tap 900 190; sleep 5; shot 02-downloads
-adb shell input tap 600 380; sleep 6; shot 03-tap-first; ms first
-adb shell input keyevent 3; sleep 4; ms background; adb shell cmd media_session dispatch next; sleep 3; ms next
-adb shell cmd statusbar expand-notifications; sleep 3; shot 04-notif; adb shell cmd statusbar collapse
-adb shell am start -n $P/.DownloadsActivity 2>&1 | head -2; adb shell am start -n $P/.MainActivity; sleep 4; shot 05-return
-adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml out/ui.xml >/dev/null
-adb shell cmd media_session dispatch pause; sleep 2; ms paused
-adb shell input keyevent 4; sleep 2
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
-js watch "window.__seg=[];const o=window.__ftSetSegments;window.__ftSetSegments=(a,b)=>{__seg.push([a,b]);o(a,b)};1"; sleep 11
-js watch "'segments from the app: '+JSON.stringify(__seg)" >> $C
-node ci/cdp.mjs 9222 watch ci/seek.js >> $C; shot 06-skip
-adb shell svc wifi disable; sleep 6; js watch "'mobile default: '+__ftMode+' '+__ftQuality" >> $C; adb shell svc wifi enable; sleep 6
-D=$(adb shell date +%Y-%m-%d | tr -d '\r')
-adb shell am force-stop $P
-adb shell "run-as $P sh -c 'mkdir -p shared_prefs; echo \"<map><int name=\\\"minutes\\\" value=\\\"15\\\"/><int name=\\\"used\\\" value=\\\"900\\\"/><string name=\\\"day\\\">$D</string></map>\" > shared_prefs/freetube_shorts.xml; echo \"<map><string name=\\\"mobile_data_profile\\\">audio_only</string></map>\" > shared_prefs/freetube_prefs.xml'"
-adb shell am start -W -n $P/.MainActivity; sleep 14; fwd; adb shell input tap 405 2269; sleep 4; shot 07-shorts-limit
-adb shell input tap 330 1350; sleep 1; adb shell input keyevent 4; sleep 1
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 12; js watch "'wifi: '+__ftMode" >> $C; adb shell svc wifi disable; sleep 6; js watch "'mobile audio profile: '+__ftMode+' overlay='+!!document.querySelector('#__ft_audio_overlay')" >> $C; shot 08-mobile; adb shell svc wifi enable
-adb shell input tap 960 2250; sleep 3; adb shell input swipe 540 1800 540 600 300; sleep 2; shot 09-sheet
+view "https://www.youtube.com/results?search_query=lofi"; sleep 14
+node ci/cdp.mjs 9222 results ci/shorts.js >> $C
+adb shell input tap 960 2080; sleep 2; adb shell input swipe 540 1900 540 900 300; sleep 2
+adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null
+XY=$(python3 -c "
+import re;s=open('/tmp/u.xml').read();m=re.search(r'text=\"Hide Shorts\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"',s);a,b,c,d=map(int,m.groups());print((a+c)//2,(b+d)//2)"); echo "tap $XY" >> $C
+adb shell input tap $XY; sleep 2; adb shell input keyevent 4; sleep 2; shot 01-hidden
+node ci/cdp.mjs 9222 results ci/shorts.js >> $C
+view "https://www.youtube.com/@LofiGirl"; sleep 12; js LofiGirl "$(cat ci/shorts.js)" >> $C
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 14; node ci/cdp.mjs 9222 watch ci/shorts.js >> $C; shot 02-watch
+js watch "document.querySelector('#movie_player').classList.add('ad-showing');1"; (node ci/cdp.mjs 9222 watch ci/seek2.js > /tmp/x &) ; sleep 2; dur "during ad"; js watch "document.querySelector('#movie_player').classList.remove('ad-showing');1"; sleep 14; cat /tmp/x >> $C; dur "after ad"
+adb shell cmd statusbar expand-notifications; sleep 3; shot 03-notif; adb shell cmd statusbar collapse; sleep 1; shot 04-after
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob

@@ -40,6 +40,8 @@ class OfflinePlayerService : MediaSessionService() {
                 /* handleAudioFocus = */ true
             )
             .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
         player.addListener(ResumeListener(player))

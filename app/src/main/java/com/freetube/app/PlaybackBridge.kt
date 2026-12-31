@@ -166,6 +166,9 @@ class PlaybackBridge(
                 let lastUserTouchMs = 0;
                 let autoResumeTimestamps = [];
                 let holdUntilMs = 0;
+                let contentPage = '';
+                let contentPos = 0;
+                let contentDur = 0;
                 window.__ftUserPaused = false;
 
                 function isAdShowing() {
@@ -194,8 +197,18 @@ class PlaybackBridge(
                 function syncState() {
                     const v = document.querySelector('video');
                     const playing = v ? (!v.paused && !v.ended) : false;
-                    const posMs = (v && isFinite(v.currentTime)) ? Math.floor(v.currentTime * 1000) : 0;
-                    const durMs = (v && isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration * 1000) : 0;
+                    let posMs = (v && isFinite(v.currentTime)) ? Math.floor(v.currentTime * 1000) : 0;
+                    let durMs = (v && isFinite(v.duration) && v.duration > 0) ? Math.floor(v.duration * 1000) : 0;
+                    // An ad plays in the same element: keep showing the video's own time, not the ad's
+                    const page = location.pathname + '|' + (new URLSearchParams(location.search).get('v') || '');
+                    if (isAdShowing()) {
+                        posMs = page === contentPage ? contentPos : 0;
+                        durMs = page === contentPage ? contentDur : 0;
+                    } else {
+                        contentPage = page;
+                        contentPos = posMs;
+                        contentDur = durMs;
+                    }
                     const speed = (v && isFinite(v.playbackRate)) ? v.playbackRate : 1.0;
                     if (window.$BRIDGE_NAME) {
                         window.$BRIDGE_NAME.notifyPlayback(
@@ -418,6 +431,8 @@ class PlaybackBridge(
                     if (window.__ftHideShorts) {
                         rules +=
                             'ytm-reel-shelf-renderer,' +
+                            'grid-shelf-view-model:has(a[href^="/shorts/"]),' +
+                            'ytm-rich-section-renderer:has(a[href^="/shorts/"]),' +
                             'ytm-shorts-lockup-view-model,' +
                             'ytm-pivot-bar-item-renderer:has(.pivot-shorts),' +
                             'ytm-pivot-bar-item-renderer:has(a[href*="/shorts"]),' +
@@ -979,6 +994,7 @@ class PlaybackBridge(
                     }
                 };
                 window.__ftSeekTo = function(posMs) {
+                    if (isAdShowing()) { syncState(); return; }
                     const v = document.querySelector('video');
                     if (!v) return;
                     const sec = Math.max(0, posMs / 1000.0);
@@ -990,6 +1006,7 @@ class PlaybackBridge(
                     syncState();
                 };
                 window.__ftSeekBy = function(deltaSec) {
+                    if (isAdShowing()) return;
                     const v = document.querySelector('video');
                     if (!v) return;
                     const target = Math.max(0, (v.currentTime || 0) + deltaSec);
@@ -1145,6 +1162,8 @@ class PlaybackBridge(
                     if (hideShorts) {
                         rules +=
                             'ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model,' +
+                            'grid-shelf-view-model:has(a[href^="/shorts/"]),' +
+                            'ytm-rich-section-renderer:has(a[href^="/shorts/"]),' +
                             'ytm-rich-section-renderer:has(ytm-reel-shelf-renderer),' +
                             'ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model),' +
                             'ytm-rich-item-renderer:has(a[href^="/shorts/"]),' +
