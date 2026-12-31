@@ -17,10 +17,17 @@ Q='(()=>{return location.hash+" panels="+[...document.querySelectorAll("ytm-enga
 sw(){ adb shell input swipe 540 $1 540 $2 ${3:-350}; sleep 2; }
 C1='(()=>{const c=document.querySelector(".engagement-panel-comments-section .engagement-panel-content-wrapper");return "scrollTop="+(c&&c.scrollTop)})()'
 
-say "countdown cancelled without a touch, comments panel pulled halfway"; open; adb shell input tap 540 1130; sleep 5
-(adb shell input swipe 540 1300 540 1900 2500 &) ; sleep 1.6; shot 01; sleep 3; js "$Q"; adb shell input keyevent BACK; sleep 1
-js '(()=>{window.LOG=[];const T=Date.now();let cut=false;const n=window.__ftNext;window.__ftNext=()=>{LOG.push(((Date.now()-T)/1000).toFixed(1)+" app steps in");n()};setInterval(()=>{const b=document.querySelector("[aria-label=\"Cancel autoplay for this video\"]");if(b&&!cut){cut=true;b.click();LOG.push(((Date.now()-T)/1000).toFixed(1)+" countdown cancelled")}const v=document.querySelector("video");const s=new URLSearchParams(location.search).get("v")+" "+(v.ended?"ended":v.paused?"paused":"playing")+(document.querySelector(".ad-showing")?" ad":"");if(s!==window.L){window.L=s;LOG.push(((Date.now()-T)/1000).toFixed(1)+" "+s)}},200);return "watching"})()'
-js "$END"; sleep 38; js 'LOG.join("\n")'; js "$S"; shot 02
+
+st(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null; echo "$1: $(grep -c 'id/miniCard' /tmp/u.xml) mini card on screen" >> $C; }
+expand(){ adb shell input tap 850 1900; sleep 3; }
+say "comments open, video pulled down"; open; adb shell input tap 540 1130; sleep 5; js "$Q"
+(adb shell input swipe 540 350 540 1000 2500 &); sleep 1.8; shot 01; sleep 4; st "after slow pull"; js "$Q"; shot 02
+expand; st "after opening it again"; js "$Q"; shot 03
+say "still there? pull from a comment closes only the comments"; adb shell input swipe 540 1300 540 2000 350; sleep 2; st x; js "$Q"
+say "description open, five quick pulls"; for i in 1 2 3 4 5; do adb shell input tap 400 790; sleep 4; js "$Q"; adb shell input swipe 540 350 540 1500 200; sleep 3; st "pull $i"; [ $i = 1 ] && shot 04; expand; adb shell input swipe 540 1300 540 2000 350; sleep 2; done
+say "short pull springs back"; adb shell input tap 540 1130; sleep 4; adb shell input swipe 540 350 540 450 600; sleep 2; st "short"; js "$Q"
+say "handle closes only comments"; adb shell input swipe 540 745 540 1600 350; sleep 2; st "handle"; js "$Q"
+say "menu open: pull must not minimize"; adb shell input tap 1015 975; sleep 4; shot 05; js "$Q"; adb shell input swipe 540 350 540 1400 300; sleep 3; st "menu"; js "$Q"
 adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob

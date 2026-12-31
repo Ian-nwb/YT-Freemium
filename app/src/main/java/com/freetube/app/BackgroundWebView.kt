@@ -33,7 +33,7 @@ class BackgroundWebView @JvmOverloads constructor(
 
     var pullListener: PullListener? = null
 
-    /** True while the comments panel or a menu lies over the page and handles its own slides. */
+    /** True while the comments, the description or a menu lies over the page below the video. */
     @Volatile
     var pageCovered: Boolean = false
 
@@ -75,6 +75,7 @@ class BackgroundWebView @JvmOverloads constructor(
 
     // The title sits right under the video; pulling it down docks the player too, at the page top
     private val titleHeightPx = 96f * density
+    private val panelEdgePx = 12f * density
     private val swipeUpThresholdPx = 60f * density
 
     private var startedOnVideo = false
@@ -108,9 +109,11 @@ class BackgroundWebView @JvmOverloads constructor(
                 MotionEvent.ACTION_DOWN -> {
                     startX = event.rawX
                     startY = event.rawY
-                    startedOnVideo = event.y <= playerBottomPx
-                    trackingPull = !pageCovered && (startedOnVideo ||
-                        (scrollY < 24f * density && event.y <= playerBottomPx + titleHeightPx))
+                    // Comments and the description lie below the video, so the video can still be
+                    // pulled then. Their own handle starts right at its edge and closes just them.
+                    startedOnVideo = event.y <= playerBottomPx - if (pageCovered) panelEdgePx else 0f
+                    trackingPull = startedOnVideo ||
+                        (!pageCovered && scrollY < 24f * density && event.y <= playerBottomPx + titleHeightPx)
                     if (trackingPull) checkTouchedArea(event)
                 }
                 MotionEvent.ACTION_MOVE -> if (trackingPull) {
