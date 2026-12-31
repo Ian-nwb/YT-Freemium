@@ -116,7 +116,7 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
-    private var currentTitle: String = "FreeTube"
+    private var currentTitle: String = "YT Freemium"
     private var currentVideoId: String? = null
     private var currentArtwork: Bitmap? = null
     private var isPlaying: Boolean = false
@@ -331,7 +331,7 @@ class PlaybackService : Service() {
 
         val metaBuilder = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "FreeTube")
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "YT Freemium")
         if (currentDurationMs > 0L) {
             metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurationMs)
         }

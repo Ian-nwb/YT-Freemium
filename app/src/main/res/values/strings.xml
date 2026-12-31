@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">FreeTube</string>
+    <string name="app_name">YT Freemium</string>
     <plurals name="item_count">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>

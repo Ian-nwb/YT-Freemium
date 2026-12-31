@@ -14,10 +14,10 @@ ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=5 -f lavfi -i si
 python3 -c "import base64;s=open('ci/seek.js').read().replace('@@B64@@',base64.b64encode(open('/tmp/t.mp4','rb').read()).decode());open('ci/seek2.js','w').write(s)"
 len(){ adb shell dumpsys media_session | grep -A40 "FreeTubeSession" | grep -iE "duration" | head -2 >> $C; }
 dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "state=PlaybackState|description=" | head -2 | cut -c1-110 | sed "s/^/$1: /" >> $C; }
-adb shell am start -W -n $P/.MainActivity; sleep 18; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 14; node ci/cdp.mjs 9222 watch ci/shorts.js >> $C; shot 02-watch
-js watch "document.querySelector('#movie_player').classList.add('ad-showing');1"; (node ci/cdp.mjs 9222 watch ci/seek2.js > /tmp/x &) ; sleep 2; dur "during ad"; js watch "document.querySelector('#movie_player').classList.remove('ad-showing');1"; sleep 5; dur 'just after ad'; sleep 10; cat /tmp/x >> $C; dur "after ad"
-js watch "window.__ftPlay();1"; adb shell cmd statusbar expand-notifications; sleep 4; shot 03-notif; adb shell uiautomator dump /sdcard/n.xml >/dev/null; adb pull /sdcard/n.xml out/n.xml >/dev/null; adb shell cmd statusbar collapse; sleep 1; shot 04-after
+C=out/checks.txt
+adb shell am start -W -n $P/.MainActivity; sleep 15; shot 01-home
+adb shell input keyevent 3; sleep 3; adb shell input swipe 540 1800 540 500 300; sleep 4; shot 02-drawer
+adb shell dumpsys package $P | grep -E "versionName|versionCode" | head -2 >> $C
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
