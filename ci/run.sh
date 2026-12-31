@@ -21,13 +21,13 @@ view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
 B(){ js watch "'$1: panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement" >> $C; adb shell dumpsys activity $P | grep -oE "ImageButton\{[^}]*btnMiniClose\}|FrameLayout\{[^}]*miniCard\}" | tail -1 | cut -c1-70 >> $C; }
 drag(){ # x y0 y1 steps hold
  adb shell input motionevent DOWN $1 $2; for i in $(seq 1 $4); do adb shell input motionevent MOVE $1 $(( $2 + ($3-$2)*i/$4 )); done; }
+RE2(){ view "https://youtu.be/aqz-KE-bpKQ"; sleep 2; }
 STATE(){ V=$(adb shell dumpsys activity $P | grep "miniCard" | head -1 | grep -oE "\{[a-f0-9]+ [A-Z.]+"); echo "$1: card=$V $(js watch "'panel='+[...document.querySelectorAll('ytm-engagement-panel')].filter(e=>e.offsetHeight>50).length+' fs='+!!document.fullscreenElement+' v='+new URLSearchParams(location.search).get('v')")" >> $C; }
 DBG(){ js watch "(()=>{const C='ytm-engagement-panel, bottom-sheet-container, panel-container, [role=\"dialog\"]:not(.error-screen-interstitial)';const at=(x,y)=>{const e=document.elementFromPoint(x,y);let p=[];for(let q=e;q&&p.length<7;q=q.parentElement)p.push(q.tagName.toLowerCase()+(q.getAttribute('role')?'['+q.getAttribute('role')+']':''));return x+','+y+': '+p.join('<')};return '$1 scroll='+scrollY+' rect='+__ftPlayerRect()+' covers='+[...document.querySelectorAll(C)].map(e=>{const b=e.getBoundingClientRect();return e.tagName+[b.left,b.top,b.width,b.height].map(Math.round)}).join(' ; ')+' '+at(206,275)+' '+at(206,120)+' covered='+__ftCovered(.5,275/412)})()" >> $C; }
-for k in 1 2 3; do
-adb shell log -t FTDBG "== title $k"; adb shell input swipe 540 850 540 1350 300; sleep 3; STATE "title $k"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
-adb shell log -t FTDBG "== video $k"; adb shell input swipe 540 400 540 900 300; sleep 3; STATE "video $k"; view "https://youtu.be/aqz-KE-bpKQ"; sleep 3
-done
-adb logcat -d -s FTDBG > out/dbg.txt
+for k in 1 2 3 4 5 6; do adb shell input swipe 540 850 540 1350 300; sleep 2; STATE "title $k (V)"; RE2; adb shell input swipe 540 400 540 900 250; sleep 2; STATE "video $k (V)"; RE2; done
+adb shell input swipe 540 400 540 520 500; sleep 2; STATE "tiny (G)"
+adb shell input tap 540 1210; sleep 6; adb shell input swipe 540 790 540 1500 350; sleep 3; STATE "comments slid (G)"
+adb shell input swipe 540 850 540 1350 300; sleep 2; STATE "title after comments (V)"; shot 01-end
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob

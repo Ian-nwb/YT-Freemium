@@ -101,7 +101,6 @@ class BackgroundWebView @JvmOverloads constructor(
             fullscreenOnRelease = false
             pulling = false
         }
-        if (event.actionMasked != MotionEvent.ACTION_MOVE) android.util.Log.d("FTDBG", "touch ${event.actionMasked} y=${event.y} raw=${event.rawY} can=$canPullDownMinimize cov=$pageCovered scroll=$scrollY bottom=$playerBottomPx pulling=$pulling")
         if (pulling) return continuePull(event)
 
         if (canPullDownMinimize && pullListener != null) {
@@ -161,10 +160,15 @@ class BackgroundWebView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> pullListener?.onPull(distance)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val speed = velocity?.run {
+                val tracked = velocity?.run {
                     computeCurrentVelocity(1000)
                     yVelocity
                 } ?: 0f
+                // On a busy phone a quick flick can arrive as too few points to track
+                val lasted = (event.eventTime - event.downTime).coerceAtLeast(1)
+                val speed = if (tracked == 0f && lasted < 400) distance * 1000f / lasted else tracked
+                // The last movement may have been skipped too; judge by where the finger lifted
+                pullListener?.onPull(distance)
                 velocity?.recycle()
                 velocity = null
                 pulling = false
@@ -181,7 +185,6 @@ class BackgroundWebView @JvmOverloads constructor(
         touchTime = touch
         val js = "!!(window.__ftCovered && window.__ftCovered(${event.x / width}, ${event.y / width}));"
         evaluateJavascript(js) { covered ->
-            android.util.Log.d("FTDBG", "area covered=$covered")
             if (touchTime == touch && covered == "true") trackingPull = false
         }
     }

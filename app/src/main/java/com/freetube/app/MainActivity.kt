@@ -814,7 +814,6 @@ class MainActivity : AppCompatActivity() {
             override fun onPull(distancePx: Float) = mini.pull(distancePx)
 
             override fun onPullEnd(distancePx: Float, velocityPxPerSecond: Float, cancelled: Boolean) {
-                android.util.Log.d("FTDBG", "end d=$distancePx v=$velocityPxPerSecond c=$cancelled dock=${mini.shouldDock(velocityPxPerSecond)}")
                 if (!cancelled && mini.shouldDock(velocityPxPerSecond)) {
                     setPlayerState(PlayerState.MINI)
                 } else {
@@ -989,7 +988,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun setPlayerState(state: PlayerState, animate: Boolean = true) {
         val previous = playerState
-        android.util.Log.d("FTDBG", "state $previous -> $state", Throwable().takeIf { state == PlayerState.EXPANDED })
         playerState = state
         if (state != PlayerState.EXPANDED) placeholder.hide()
         val navHeight = resources.getDimensionPixelSize(R.dimen.nav_height)
