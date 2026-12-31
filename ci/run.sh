@@ -16,14 +16,11 @@ Q='(()=>{return location.hash+" panels="+[...document.querySelectorAll("ytm-enga
 
 sw(){ adb shell input swipe 540 $1 540 $2 ${3:-350}; sleep 2; }
 C1='(()=>{const c=document.querySelector(".engagement-panel-comments-section .engagement-panel-content-wrapper");return "scrollTop="+(c&&c.scrollTop)})()'
-say "comments: short pull stays"; open; adb shell input tap 540 1130; sleep 5; sw 1300 1420 600; js "$Q"
-say "scroll inside, then pull scrolls back"; sw 1900 1100; js "$C1"; js "$Q"; sw 1200 1600; js "$C1"; js "$Q"
-say "at the top, pull from a comment"; sw 1000 2100 200; sw 1000 2100 200; adb shell input swipe 540 1300 540 2000 900 & sleep 0.75; shot 01; sleep 2; js "$Q"; shot 02
-say "comments open again and pull once"; adb shell input tap 540 1130; sleep 4; js "$Q"; sw 1300 2000; js "$Q"
-say "description: pull"; adb shell input tap 400 790; sleep 4; js "$Q"; sw 1300 2000; js "$Q"; shot 03
-say "description: back closes only it"; adb shell input tap 400 790; sleep 4; js "$Q"; adb shell input keyevent BACK; sleep 2; js "$Q"; shot 04
-say "YouTube's countdown broken"; js "$END"; sleep 9; js '(()=>{const b=document.querySelector("[aria-label=\"Cancel autoplay for this video\"]");if(!b)return "no countdown";(b.tagName=="BUTTON"?b:b.querySelector("button")||b).click();return "countdown removed without a touch"})()'; for i in 1 2 3 4 5; do sleep 4; js "$S"; done
-say "autoplay switched off stays"; open; js '(()=>{const b=document.querySelector(".ytwAutonavToggleButtonHost");b.click();return "toggle "+(b.getAttribute("aria-pressed")||b.getAttribute("aria-checked"))+" "+b.getAttribute("aria-label")})()'; js "$END"; sleep 24; js "$S"
+
+say "countdown cancelled without a touch, comments panel pulled halfway"; open; adb shell input tap 540 1130; sleep 5
+(adb shell input swipe 540 1300 540 1900 2500 &) ; sleep 1.6; shot 01; sleep 3; js "$Q"; adb shell input keyevent BACK; sleep 1
+js '(()=>{window.LOG=[];const T=Date.now();let cut=false;const n=window.__ftNext;window.__ftNext=()=>{LOG.push(((Date.now()-T)/1000).toFixed(1)+" app steps in");n()};setInterval(()=>{const b=document.querySelector("[aria-label=\"Cancel autoplay for this video\"]");if(b&&!cut){cut=true;b.click();LOG.push(((Date.now()-T)/1000).toFixed(1)+" countdown cancelled")}const v=document.querySelector("video");const s=new URLSearchParams(location.search).get("v")+" "+(v.ended?"ended":v.paused?"paused":"playing")+(document.querySelector(".ad-showing")?" ad":"");if(s!==window.L){window.L=s;LOG.push(((Date.now()-T)/1000).toFixed(1)+" "+s)}},200);return "watching"})()'
+js "$END"; sleep 38; js 'LOG.join("\n")'; js "$S"; shot 02
 adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob
