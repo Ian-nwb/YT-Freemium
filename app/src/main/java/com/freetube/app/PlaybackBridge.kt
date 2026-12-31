@@ -247,7 +247,41 @@ class PlaybackBridge(
                     syncState();
                 }
 
+                // Opens a video inside the already loaded page, which skips a full reload
+                window.__ftOpen = function(path) {
+                    if (!document.querySelector('ytm-app')) return false;
+                    window.__ftClosed = false;
+                    window.__ftUserPaused = false;
+                    holdUntilMs = 0;
+                    lastUserTouchMs = 0;
+                    const id = new URLSearchParams(path.split('?')[1] || '').get('v');
+                    if (id && location.pathname === '/watch' && new URLSearchParams(location.search).get('v') === id) {
+                        window.__ftOldTitle = '';
+                        window.scrollTo(0, 0);
+                        window.__ftPlay();
+                        return true;
+                    }
+                    const head = document.querySelector('ytm-slim-video-metadata-section-renderer h2');
+                    window.__ftOldTitle = head ? head.innerText : '';
+                    const link = document.createElement('a');
+                    link.href = path;
+                    document.querySelector('ytm-app').appendChild(link);
+                    link.click();
+                    link.remove();
+                    return true;
+                };
+                window.__ftClose = function() {
+                    window.__ftClosed = true;
+                    window.__ftPause();
+                };
+
                 function onVideoPlayHandler() {
+                    if (window.__ftClosed) {
+                        // The player was closed; the page is only kept to open the next video faster
+                        const kept = document.querySelector('video');
+                        if (kept) kept.pause();
+                        return;
+                    }
                     if (Date.now() < holdUntilMs) {
                         if (Date.now() - lastUserTouchMs > 1300) {
                             const held = document.querySelector('video');
@@ -269,7 +303,7 @@ class PlaybackBridge(
                     }
                     const now = Date.now();
                     // If the user tapped the screen recently or explicitly pressed Pause, respect it
-                    if (window.__ftUserPaused || (now - lastUserTouchMs < 1300)) {
+                    if (window.__ftClosed || window.__ftUserPaused || (now - lastUserTouchMs < 1300)) {
                         window.__ftUserPaused = true;
                         syncState();
                         return;
@@ -1156,7 +1190,7 @@ class PlaybackBridge(
                     if (tab) { tab.click(); } else { location.href = url; }
                 };
 
-                window.__ftBrowseConfig = function(hideShorts, noPreview) {
+                window.__ftBrowseConfig = function(hideShorts, noPreview, hidePosts) {
                     window.__ftNoPreview = noPreview;
                     let rules = $SHELL_CSS_JS +
                         'ytm-open-app-button-renderer, .open-app-button { display: none !important; }\n';
@@ -1170,6 +1204,18 @@ class PlaybackBridge(
                             '{ display: none !important; }\n' +
                             '#player-container-id { background: transparent !important; pointer-events: none; }\n' +
                             '#full-screen-content-id { pointer-events: auto; }\n';
+                    }
+                    // Not on a channel's own Posts tab or a post's page, which would end up empty
+                    if (hidePosts && !/\/(posts|community|post)(\/|$)/.test(location.pathname)) {
+                        const post = ':is(ytm-backstage-post-thread-renderer, ytm-backstage-post-renderer,' +
+                            ' ytm-post-renderer, ytm-shared-post-renderer, a[href^="/post/"], a[href*="/community?lb="])';
+                        rules +=
+                            'ytm-rich-item-renderer:has(' + post + '),' +
+                            'ytm-rich-section-renderer:has(' + post + '),' +
+                            'ytm-item-section-renderer:has(ytm-backstage-post-thread-renderer),' +
+                            'ytm-backstage-post-thread-renderer, ytm-backstage-post-renderer,' +
+                            'ytm-post-renderer, ytm-shared-post-renderer' +
+                            '{ display: none !important; }\n';
                     }
                     if (hideShorts) {
                         rules +=
@@ -1192,7 +1238,7 @@ class PlaybackBridge(
                     }
                     el.textContent = rules;
                 };
-                window.__ftBrowseConfig(false, true);
+                window.__ftBrowseConfig(false, true, false);
             })();
         """.trimIndent()
     }

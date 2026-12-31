@@ -39,7 +39,7 @@ class PlayerPlaceholder(private val root: View, private val player: WebView) {
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@execute
             main.post { if (videoId == id && isShown) image.setImageBitmap(bitmap) }
         }
-        val deadline = System.currentTimeMillis() + 10_000
+        val deadline = System.currentTimeMillis() + 6_000
         main.postDelayed(object : Runnable {
             override fun run() {
                 if (!isShown) return
@@ -72,6 +72,7 @@ class PlayerPlaceholder(private val root: View, private val player: WebView) {
 
     private companion object {
         const val READY_JS =
-            "location.search.indexOf('ID') > 0 && !!document.querySelector('ytm-slim-video-metadata-section-renderer h2')"
+            "(function(){var h=document.querySelector('ytm-slim-video-metadata-section-renderer h2');" +
+                "return location.search.indexOf('ID')>0&&!!h&&!!h.innerText&&h.innerText!==(window.__ftOldTitle||'');})()"
     }
 }

@@ -1,0 +1,3 @@
+(()=>{const m={};for(const a of document.querySelectorAll('a[href^="/post/"],a[href*="community?lb"],[class*="ost"],*')){const t=a.tagName.toLowerCase();if(/post|backstage/.test(t)){m[t]=(m[t]||0)+1}}
+const links=[...document.querySelectorAll('a[href^="/post/"],a[href*="community?lb"]')];let p='';if(links[0]){let e=links[0],q=[];while((e=e.parentElement)&&q.length<14)q.push(e.tagName.toLowerCase());p=q.join(' < ')}
+const vis=[...document.querySelectorAll('ytm-backstage-post-renderer,ytm-backstage-post-thread-renderer,ytm-post-renderer,ytm-shared-post-renderer')].filter(e=>e.offsetHeight>0).length;return location.pathname+' tags='+JSON.stringify(m)+' links='+links.length+' visiblePosts='+vis+' path='+p})()

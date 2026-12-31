@@ -63,6 +63,7 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -131,6 +132,8 @@ class MainActivity : AppCompatActivity() {
     private var currentTab = Tab.HOME
     private var browseFailed = false
     private var suppressPip = false
+    private var playerWarm = false
+    private var lastOpenedId: String? = null
     private var miniOnLeft = false
     private var fullscreenByRotation = false
     private var holdPortrait = false
@@ -153,6 +156,7 @@ class MainActivity : AppCompatActivity() {
     private var loopEnabled: Boolean = false
     private var autoPipEnabled: Boolean = true
     private var hideShortsEnabled: Boolean = false
+    private var hidePostsEnabled: Boolean = false
     private var hideCommentsEnabled: Boolean = false
     private var hideRelatedEnabled: Boolean = false
     private var autoSkipAdsEnabled: Boolean = true
@@ -257,6 +261,7 @@ class MainActivity : AppCompatActivity() {
         loopEnabled = prefs.getBoolean(KEY_LOOP, false)
         autoPipEnabled = prefs.getBoolean(KEY_AUTO_PIP, true)
         hideShortsEnabled = prefs.getBoolean(KEY_HIDE_SHORTS, false)
+        hidePostsEnabled = prefs.getBoolean(KEY_HIDE_POSTS, false)
         hideCommentsEnabled = prefs.getBoolean(KEY_HIDE_COMMENTS, false)
         hideRelatedEnabled = prefs.getBoolean(KEY_HIDE_RELATED, false)
         autoSkipAdsEnabled = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
@@ -280,6 +285,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean(KEY_LOOP, loopEnabled)
             .putBoolean(KEY_AUTO_PIP, autoPipEnabled)
             .putBoolean(KEY_HIDE_SHORTS, hideShortsEnabled)
+            .putBoolean(KEY_HIDE_POSTS, hidePostsEnabled)
             .putBoolean(KEY_HIDE_COMMENTS, hideCommentsEnabled)
             .putBoolean(KEY_HIDE_RELATED, hideRelatedEnabled)
             .putBoolean(KEY_AUTO_SKIP_ADS, autoSkipAdsEnabled)
@@ -510,6 +516,7 @@ class MainActivity : AppCompatActivity() {
                 updateBrowseNotice()
                 injectBrowseScripts()
                 updateTopBar()
+                uiHandler.postDelayed({ warmUpPlayer() }, 2500)
             }
 
             override fun onReceivedError(
@@ -536,6 +543,7 @@ class MainActivity : AppCompatActivity() {
                     updateNavUi()
                 }
                 updateBrowseNotice()
+                injectBrowseScripts()
                 updateTopBar()
             }
 
@@ -573,7 +581,7 @@ class MainActivity : AppCompatActivity() {
     private fun injectBrowseScripts() {
         browseWebView.evaluateJavascript(PlaybackBridge.BROWSE_JS, null)
         browseWebView.evaluateJavascript(
-            "window.__ftBrowseConfig && window.__ftBrowseConfig($hideShortsEnabled, $noPreviewEnabled);",
+            "window.__ftBrowseConfig && window.__ftBrowseConfig($hideShortsEnabled, $noPreviewEnabled, $hidePostsEnabled);",
             null
         )
     }
@@ -837,13 +845,49 @@ class MainActivity : AppCompatActivity() {
         playerSpinner.visibility = View.VISIBLE
         val id = extractVideoId(url)
         if (!shorts && id != null) placeholder.show(id, title) else placeholder.hide()
-        webView.loadUrl(url)
+        if (shorts || id == null || !playerWarm) {
+            webView.loadUrl(url)
+        } else {
+            openInLoadedPage(url, id)
+        }
+    }
+
+    /** About three times faster than loading the page again. Falls back to that if it doesn't work. */
+    private fun openInLoadedPage(url: String, id: String) {
+        val uri = Uri.parse(url)
+        val path = JSONObject.quote("${uri.encodedPath}?${uri.encodedQuery}")
+        webView.evaluateJavascript("!!(window.__ftOpen && window.__ftOpen($path));") { opened ->
+            if (opened != "true") {
+                if (extractVideoId(currentUrl) == id) webView.loadUrl(url)
+                return@evaluateJavascript
+            }
+            applyConfigToWebView()
+            uiHandler.postDelayed({
+                // Still on another video, and the user hasn't moved on either
+                val stuck = playerState != PlayerState.HIDDEN && extractVideoId(webView.url) != id &&
+                    extractVideoId(currentUrl) in listOf(id, extractVideoId(webView.url)) && lastOpenedId == id
+                if (stuck) webView.loadUrl(url)
+            }, 2500)
+        }
+        lastOpenedId = id
+    }
+
+    /** Loads the player's page ahead of the first video, once the feed is done loading. */
+    private fun warmUpPlayer() {
+        if (playerWarm || playerState != PlayerState.HIDDEN || webView.url != null) return
+        webView.loadUrl(WARM_URL)
     }
 
     private fun closePlayer() {
-        webView.evaluateJavascript("window.__ftPause && window.__ftPause();", null)
+        // Shorts use a different page, so only a watch page is worth keeping
+        if (playerWarm && playerState != PlayerState.SHORTS) {
+            webView.evaluateJavascript("window.__ftClose && window.__ftClose();", null)
+        } else {
+            playerWarm = false
+            webView.evaluateJavascript("window.__ftPause && window.__ftPause();", null)
+            webView.loadUrl("about:blank")
+        }
         webView.keepActive = false
-        webView.loadUrl("about:blank")
         isPlaying = false
         currentUrl = ""
         playerSpinner.visibility = View.GONE
@@ -1087,6 +1131,7 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 val uri = request?.url ?: return false
                 if (!request.isForMainFrame) return false
+                if (playerState == PlayerState.HIDDEN) return !YouTubeUrls.isInAppHost(uri.host)
                 val url = uri.toString()
                 if (YouTubeUrls.isYouTubeHost(uri.host) && !isVideoUrl(url) && uri.path != "/shorts") {
                     openUrl(url)
@@ -1100,8 +1145,9 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                playerWarm = false
                 if (url == null || url == BLANK) return
-                currentUrl = url
+                if (playerState != PlayerState.HIDDEN) currentUrl = url
                 injectBackgroundScript()
                 updateFloatingControlsVisibility()
             }
@@ -1110,6 +1156,12 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 if (url == null || url == BLANK) {
                     if (playerState == PlayerState.HIDDEN) webView.clearHistory()
+                    return
+                }
+                playerWarm = YouTubeUrls.isYouTubeHost(Uri.parse(url).host) && !YouTubeUrls.isShorts(url)
+                if (playerState == PlayerState.HIDDEN) {
+                    injectBackgroundScript()
+                    webView.evaluateJavascript("window.__ftClosed = true;", null)
                     return
                 }
                 currentUrl = url
@@ -1135,6 +1187,7 @@ class MainActivity : AppCompatActivity() {
                 if (url == null || url == BLANK || playerState == PlayerState.HIDDEN) return
                 // The page moved to something that is not a video: hand it to the browse surface
                 val uri = Uri.parse(url)
+                if (uri.path == WARM_PATH) return
                 if (YouTubeUrls.isYouTubeHost(uri.host) && !isVideoUrl(url) && uri.path != "/shorts") {
                     closePlayer()
                     browseWebView.loadUrl(url)
@@ -1681,6 +1734,15 @@ class MainActivity : AppCompatActivity() {
             injectBrowseScripts()
         }
 
+        view.findViewById<Chip>(R.id.chipHidePosts).apply {
+            isChecked = hidePostsEnabled
+            setOnCheckedChangeListener { _, checked ->
+                hidePostsEnabled = checked
+                savePreferences()
+                injectBrowseScripts()
+            }
+        }
+
         chipHideComments.isChecked = hideCommentsEnabled
         chipHideComments.setOnCheckedChangeListener { _, checked ->
             hideCommentsEnabled = checked
@@ -2018,6 +2080,8 @@ class MainActivity : AppCompatActivity() {
             "https://accounts.google.com/ServiceLogin?service=youtube&continue=" +
                 "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"
         private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
+        private const val WARM_PATH = "/feed/you"
+        private const val WARM_URL = "https://m.youtube.com$WARM_PATH"
         private const val BLANK = "about:blank"
         private val URL_REGEX = Regex("""https?://\S+""")
 
@@ -2027,6 +2091,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_LOOP = "loop_enabled"
         private const val KEY_AUTO_PIP = "auto_pip_enabled"
         private const val KEY_HIDE_SHORTS = "hide_shorts_enabled"
+        private const val KEY_HIDE_POSTS = "hide_posts_enabled"
         private const val KEY_HIDE_COMMENTS = "hide_comments_enabled"
         private const val KEY_HIDE_RELATED = "hide_related_enabled"
         private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads_enabled"

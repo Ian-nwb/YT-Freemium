@@ -17,16 +17,22 @@ dur(){ adb shell dumpsys media_session | grep -A30 "FreeTubeSession" | grep -E "
 C=out/checks.txt
 adb shell settings put global hide_error_dialogs 1
 adb shell am start -W -n $P/.MainActivity >> $C; sleep 22; adb shell am force-stop com.google.android.apps.nexuslauncher; adb shell input tap 300 1360; fwd
+sleep 6; node ci/cdp.mjs 9222 list >> $C
+TT(){ js "$1" "'$2: v='+new URLSearchParams(location.search).get('v')+' nav='+performance.timeOrigin.toFixed(0)+' closed='+window.__ftClosed+' h2='+((document.querySelector('ytm-slim-video-metadata-section-renderer h2')||{}).innerText||'').slice(0,40)" >> $C; }
+TT feed/you "warm page"
 view "https://www.youtube.com/results?search_query=lofi"; sleep 13
-(for i in 0 1 2 3 4 5 6; do adb exec-out screencap -p > out/1$i-open.png; done) & sleep 0.6; adb shell input tap 540 700; wait %1 2>/dev/null; sleep 8
-js watch "(()=>{const n=performance.getEntriesByType('navigation')[0];return 'page load: response '+Math.round(n.responseEnd)+' dcl '+Math.round(n.domContentLoadedEventEnd)+' load '+Math.round(n.loadEventEnd)})()" >> $C
-node ci/cdp.mjs 9222 watch ci/spa.js >> $C; js watch "'survived without reload: '+(window.__mark===1)+' '+location.href" >> $C
-view "https://youtu.be/aqz-KE-bpKQ"; sleep 14
-js watch "(()=>{const h=document.querySelector('.related-items-container');const d=document.createElement('ytm-related-chip-cloud-renderer');const e=document.createElement('ytm-engagement-panel');document.body.append(e);h.prepend(d);const r='chip rest top='+getComputedStyle(d).top+' (video '+innerWidth*9/16+' + 48) panel top='+getComputedStyle(e).top+' '+getComputedStyle(e).position;e.remove();d.remove();return r})()" >> $C
-node ci/cdp.mjs 9222 watch ci/fake.js >> $C; sleep 1
-adb shell input swipe 540 600 540 200 250; sleep 5; shot 20-swipe-up; js watch "'after swipe up fs='+!!document.fullscreenElement+' '+innerWidth+'x'+innerHeight" >> $C
-adb shell input swipe 1200 300 1200 900 250; sleep 5; shot 21-swipe-down; js watch "'after swipe down fs='+!!document.fullscreenElement+' '+innerWidth+'x'+innerHeight" >> $C
-adb shell input swipe 540 850 540 1350 250; sleep 3; shot 22-title-pull
+adb shell input tap 540 700; for i in 1 2 3 4 5; do adb exec-out screencap -p > out/0$i-open.png; done; TT watch "first video"
+sleep 4; TT watch "first video settled"
+adb shell input keyevent 4; sleep 2; adb shell input tap 540 1300; sleep 4; TT watch "second video"; shot 06-second
+adb shell input keyevent 4; sleep 2; adb shell input tap 1000 1945; sleep 2; shot 07-closed; TT watch "after close"
+adb shell input tap 540 1300; sleep 3; TT watch "reopened same"; shot 08-reopened
+adb shell input keyevent 4; sleep 2; adb shell input tap 405 2269; sleep 8; shot 09-shorts; adb shell input tap 135 2269; sleep 5; node ci/cdp.mjs 9222 list >> $C
+view "https://youtu.be/aqz-KE-bpKQ"; sleep 12; TT watch "after shorts"
+node ci/cdp.mjs 9222 watch ci/fake.js >/dev/null; sleep 1
+adb shell input swipe 540 600 540 200 250; sleep 5; js watch "'swipe up fs='+!!document.fullscreenElement" >> $C
+adb shell input swipe 1200 300 1200 900 250; sleep 5; js watch "'swipe down fs='+!!document.fullscreenElement+' scroll='+scrollY+' body='+document.body.className+' rect='+__ftPlayerRect()+' cls='+document.querySelector('#movie_player').className.slice(0,200)" >> $C
+adb shell input swipe 540 850 540 1450 300; sleep 3; shot 10-title-pull
+view "https://www.youtube.com/@MrBeast/posts"; sleep 12; node ci/cdp.mjs 9222 MrBeast ci/posts.js >> $C; js MrBeast "window.__ftBrowseConfig(false,true,true);1"; node ci/cdp.mjs 9222 MrBeast ci/posts.js >> $C; js MrBeast "const h=location.pathname;history.replaceState({},'','/feed/x');window.__ftBrowseConfig(false,true,true);1"; node ci/cdp.mjs 9222 feed/x ci/posts.js >> $C; shot 11-posts
 adb logcat -d | grep -iE "freetube|chromium|AndroidRuntime" > out/logcat.txt
 python3 -m pip install -q pillow; python3 - <<'PY'
 import glob
