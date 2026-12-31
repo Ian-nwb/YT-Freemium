@@ -7,6 +7,8 @@ object YouTubeUrls {
 
     private const val BASE = "https://m.youtube.com"
 
+    fun watch(id: String) = "$BASE/watch?v=$id"
+
     fun isYouTubeHost(host: String?): Boolean {
         val h = host?.lowercase() ?: return false
         return h == "youtube.com" || h.endsWith(".youtube.com")

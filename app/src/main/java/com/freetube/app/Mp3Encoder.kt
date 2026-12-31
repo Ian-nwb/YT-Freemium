@@ -6,7 +6,6 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.util.concurrent.Callable
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 
@@ -30,8 +29,6 @@ object Mp3Encoder {
 
     // Shared, so several downloads at once don't fight over the cores
     private val workers = Executors.newFixedThreadPool(cores) { Thread(it, "mp3").apply { isDaemon = true } }
-    private val running = ConcurrentHashMap<String, MutableSet<Process>>()
-    private val stopped: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private class Piece(val first: Long, val end: Long?)
 
@@ -44,7 +41,6 @@ object Mp3Encoder {
         title: String?,
         artist: String?
     ) {
-        if (jobId in stopped) throw InterruptedException()
         val frames = (seconds * RATE / SAMPLES_PER_FRAME).toLong()
         val count = (seconds / MIN_PIECE_SECONDS).toInt().coerceIn(1, cores * 2)
         val pieces = (0 until count).map { i ->
@@ -60,7 +56,7 @@ object Mp3Encoder {
                 jobs.forEach { it.get() }
             } catch (e: ExecutionException) {
                 jobs.forEach { it.cancel(false) }
-                running[jobId]?.toList()?.forEach { it.destroy() }
+                Ffmpeg.endProcesses(jobId)
                 throw e.cause ?: e
             }
             // Under its real name only once complete, in case the app is closed halfway
@@ -75,23 +71,10 @@ object Mp3Encoder {
         }
     }
 
-    fun stop(jobId: String) {
-        stopped.add(jobId)
-        running[jobId]?.toList()?.forEach { it.destroy() }
-    }
-
-    fun forget(jobId: String) {
-        stopped.remove(jobId)
-        running.remove(jobId)
-    }
-
     private fun encodePiece(context: Context, jobId: String, source: File, piece: Piece, out: File) {
-        if (jobId in stopped) throw InterruptedException()
         val from = (piece.first - EXTRA_BEFORE).coerceAtLeast(0) * SAMPLES_PER_FRAME
         val until = piece.end?.let { ":end_pts=${(it + EXTRA_AFTER) * SAMPLES_PER_FRAME}" }.orEmpty()
-        val command = buildList {
-            add(File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so").absolutePath)
-            addAll(listOf("-y", "-nostdin", "-hide_banner", "-loglevel", "error"))
+        val arguments = buildList {
             // Jumping close to the start is quick; atrim then cuts at the exact sample
             if (from > RATE) addAll(listOf("-ss", ((from / RATE) - 1).toString()))
             addAll(listOf("-copyts", "-threads", "1", "-i", source.absolutePath, "-vn", "-map_metadata", "-1"))
@@ -101,22 +84,8 @@ object Mp3Encoder {
             addAll(listOf("-reservoir", "0", "-write_xing", "0", "-id3v2_version", "0"))
             addAll(listOf("-f", "mp3", out.absolutePath))
         }
-        val packages = File(context.noBackupFilesDir, "youtubedl-android/packages")
-        val process = ProcessBuilder(command).redirectErrorStream(true).apply {
-            environment()["LD_LIBRARY_PATH"] = "$packages/python/usr/lib:$packages/ffmpeg/usr/lib"
-            environment()["TMPDIR"] = context.cacheDir.absolutePath
-        }.start()
-        val mine = running.getOrPut(jobId) { ConcurrentHashMap.newKeySet() }
-        mine.add(process)
-        try {
-            if (jobId in stopped) process.destroy()
-            val log = process.inputStream.bufferedReader().readText()
-            val code = process.waitFor()
-            if (jobId in stopped) throw InterruptedException()
-            if (code != 0 || out.length() == 0L) throw IOException("Converting failed ($code): ${log.takeLast(300)}")
-        } finally {
-            mine.remove(process)
-        }
+        Ffmpeg.run(context, jobId, arguments)
+        if (out.length() == 0L) throw IOException("Converting gave an empty file")
     }
 
     /** Copies the frames that belong to this piece, leaving out the extra ones around it. */

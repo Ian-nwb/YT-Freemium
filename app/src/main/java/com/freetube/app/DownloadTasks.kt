@@ -27,6 +27,11 @@ data class DownloadTask(
 ) {
     enum class State { QUEUED, RUNNING, FAILED }
 
+    val isAudio: Boolean get() = format != DownloadService.FORMAT_MP4
+
+    /** Null for no limit. */
+    val maxHeight: Int? get() = quality.toIntOrNull()
+
     val label: String get() = format.uppercase() + if (isPlaylist) " playlist" else ""
 }
 

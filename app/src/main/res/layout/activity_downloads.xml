@@ -81,7 +81,7 @@
             android:layout_height="match_parent"
             android:gravity="center"
             android:padding="24dp"
-            android:text="No downloads yet.\nSaved MP3 and MP4 files appear here."
+            android:text="No downloads yet.\nSaved M4A, MP3 and MP4 files appear here."
             android:textColor="@color/text_secondary"
             android:textSize="14sp"
             android:visibility="gone" />

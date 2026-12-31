@@ -12,74 +12,86 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
- * Asks YouTube where a video's files are before the download button is tapped. That question is most
- * of the time before a download begins, and YouTube may also set a waiting time that starts with it.
- * The answer fits MP3 and every MP4 quality.
+ * Asks YouTube where a video's files are before the download button is tapped, because YouTube may
+ * set a waiting time that starts with the question. The answer fits every format and quality.
  */
 object VideoLookup {
 
     sealed interface Answer {
-        class Ready(val file: File) : Answer
-        object Failed : Answer
+        class Direct(val found: DirectDownload.Found) : Answer
+
+        /** yt-dlp's answer, for videos the direct way can't get. */
+        class Ready(val file: File, val problem: String) : Answer
+        class Failed(val problem: String) : Answer
         object NotAsked : Answer
     }
 
     // The addresses stop working after about 6 hours
     private const val GOOD_FOR_MS = 2L * 60L * 60L * 1000L
 
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "lookup").apply { isDaemon = true } }
-    private val asked = ConcurrentHashMap<String, Future<Boolean>>()
+    private val worker = Executors.newFixedThreadPool(2) { Thread(it, "lookup").apply { isDaemon = true } }
+    private val asked = ConcurrentHashMap<String, Future<Answer>>()
 
-    private fun fileFor(app: Application, id: String) = File(File(app.cacheDir, "lookup"), "$id.json")
-
-    private fun File.isFresh() = length() > 0 && System.currentTimeMillis() - lastModified() < GOOD_FOR_MS
+    private val Answer.isFresh: Boolean
+        get() = when (this) {
+            is Answer.Direct -> found.isFresh
+            is Answer.Ready -> file.length() > 0 && System.currentTimeMillis() - file.lastModified() < GOOD_FOR_MS
+            else -> false
+        }
 
     fun prefetch(app: Application, url: String) {
         val id = YouTubeUrls.videoId(url) ?: return
-        val file = fileFor(app, id)
-        if (file.isFresh() || asked[id]?.isDone == false) return
-        asked[id] = worker.submit<Boolean> { ask(app, url, file) }
+        val known = asked[id]
+        if (known != null && (!known.isDone || resultOf(known)?.isFresh == true)) return
+        asked[id] = worker.submit<Answer> { ask(app, id) }
+    }
+
+    private fun resultOf(future: Future<Answer>): Answer? = try {
+        future.get()
+    } catch (_: ExecutionException) {
+        null
     }
 
     /** Waits for a lookup that is still running, which is quicker than starting over. */
-    fun answer(app: Application, url: String, giveUp: () -> Boolean): Answer {
-        val id = YouTubeUrls.videoId(url) ?: return Answer.NotAsked
-        val running = asked[id]
-        if (running != null) {
-            while (true) {
-                if (giveUp()) return Answer.NotAsked
-                try {
-                    if (!running.get(300, TimeUnit.MILLISECONDS)) {
-                        asked.remove(id)
-                        return Answer.Failed
-                    }
-                    break
-                } catch (_: TimeoutException) {
-                    // Still asking
-                } catch (_: ExecutionException) {
+    fun answer(id: String, giveUp: () -> Boolean): Answer {
+        val running = asked[id] ?: return Answer.NotAsked
+        while (!giveUp()) {
+            try {
+                val answer = running.get(100, TimeUnit.MILLISECONDS)
+                if (answer is Answer.Failed) {
                     asked.remove(id)
-                    return Answer.NotAsked
+                    return answer
                 }
+                return if (answer.isFresh) answer else Answer.NotAsked
+            } catch (_: TimeoutException) {
+                // Still asking
+            } catch (_: ExecutionException) {
+                break
             }
         }
-        val file = fileFor(app, id)
-        return if (file.isFresh()) Answer.Ready(file) else Answer.NotAsked
+        return Answer.NotAsked
     }
 
-    fun forget(app: Application, url: String) {
-        val id = YouTubeUrls.videoId(url) ?: return
+    fun forget(id: String) {
         asked.remove(id)
-        fileFor(app, id).delete()
     }
 
-    private fun ask(app: Application, url: String, file: File): Boolean =
-        FreeTubeApp.ensureYtDlInitialized(app) &&
-            // The last one is slow, which is all the more reason to begin before it's asked for
-            listOf(DownloadService.QUICK_ARGS, DownloadService.FAST_ARGS, DownloadService.FULL_ARGS)
-                .any { ask(app, url, file, it) }
+    private fun ask(app: Application, id: String): Answer {
+        val problem = try {
+            return Answer.Direct(DirectDownload.find(app, id))
+        } catch (e: Exception) {
+            Log.w("VideoLookup", "The direct way failed: $e")
+            e.message.orEmpty()
+        }
+        // The last one is slow, which is all the more reason to begin before it's asked for
+        val file = File(File(app.cacheDir, "lookup"), "$id.json")
+        val answered = FreeTubeApp.ensureYtDlInitialized(app) &&
+            listOf(DownloadService.FAST_ARGS, DownloadService.FULL_ARGS).any { askEngine(app, id, file, it) }
+        return if (answered) Answer.Ready(file, problem) else Answer.Failed(problem)
+    }
 
-    private fun ask(app: Application, url: String, file: File, way: String): Boolean {
-        val request = YoutubeDLRequest(url).apply {
+    private fun askEngine(app: Application, id: String, file: File, way: String): Boolean {
+        val request = YoutubeDLRequest(YouTubeUrls.watch(id)).apply {
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--no-warnings")
@@ -88,18 +100,18 @@ object VideoLookup {
         }
         return try {
             val started = System.currentTimeMillis()
-            val json = FreeTubeApp.whileEngineInUse { EngineRunner.run(app, request, "lookup") }
+            val json = FreeTubeApp.whileEngineInUse { EngineRunner.run(app, request, "lookup $id") }
             if (!json.trimStart().startsWith("{")) return false
             file.parentFile?.mkdirs()
-            file.parentFile?.listFiles()?.filterNot { it.isFresh() }?.forEach { it.delete() }
-            val part = File(file.path + ".part")
-            part.writeText(json)
-            Log.i("VideoLookup", "Answer after ${System.currentTimeMillis() - started} ms, $way")
+            file.parentFile?.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > GOOD_FOR_MS }
+                ?.forEach { it.delete() }
+            file.writeText(json)
+            Log.i("VideoLookup", "Engine's answer after ${System.currentTimeMillis() - started} ms, $way")
             // The download itself needs a process too
             EngineRunner.standBy(app)
-            part.renameTo(file)
+            true
         } catch (e: Exception) {
-            Log.w("VideoLookup", "Lookup failed", e)
+            Log.w("VideoLookup", "Lookup failed: $e")
             false
         }
     }

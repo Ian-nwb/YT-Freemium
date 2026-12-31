@@ -1,6 +1,5 @@
 package com.freetube.app
 
-import android.app.ActivityManager
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
@@ -913,8 +912,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val prepareDownloads = Runnable { FreeTubeApp.prepareForDownloads(application) }
-
     private fun playVideo(url: String, title: String = "") {
         webView.pageCovered = false
         val shorts = YouTubeUrls.isShorts(url)
@@ -940,11 +937,6 @@ class MainActivity : AppCompatActivity() {
             webView.loadUrl(url)
         } else {
             openInLoadedPage(url, id)
-        }
-        // Loads the download engine once the video is under way, so the options sheet finds it ready
-        uiHandler.removeCallbacks(prepareDownloads)
-        if (!shorts && !getSystemService(ActivityManager::class.java).isLowRamDevice) {
-            uiHandler.postDelayed(prepareDownloads, 6_000)
         }
     }
 
@@ -1463,14 +1455,15 @@ class MainActivity : AppCompatActivity() {
     private fun showVideoMenu(url: String, title: String) {
         val name = title.ifBlank { "YouTube video" }
         VideoLookup.prefetch(application, url)
-        val actions = arrayOf("Play", "Download MP3", "Download MP4 (720p)", "Share")
+        val actions = arrayOf("Play", "Download M4A (fastest)", "Download MP3", "Download MP4 (720p)", "Share")
         MaterialAlertDialogBuilder(this)
             .setTitle(name)
             .setItems(actions) { _, which ->
                 when (which) {
                     0 -> playVideo(url)
-                    1 -> startDownload(url, name, DownloadService.FORMAT_MP3, "best", false)
-                    2 -> startDownload(url, name, DownloadService.FORMAT_MP4, "720", false)
+                    1 -> startDownload(url, name, DownloadService.FORMAT_M4A, "best", false)
+                    2 -> startDownload(url, name, DownloadService.FORMAT_MP3, "best", false)
+                    3 -> startDownload(url, name, DownloadService.FORMAT_MP4, "720", false)
                     else -> launchAway(
                         Intent.createChooser(
                             Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null
@@ -2055,6 +2048,14 @@ class MainActivity : AppCompatActivity() {
 
             btnMp3.setOnClickListener {
                 startDownload(url, sheetTitle, DownloadService.FORMAT_MP3, "best", false)
+                dialog.dismiss()
+            }
+            view.findViewById<View>(R.id.btnDownloadM4a).setOnClickListener {
+                startDownload(url, sheetTitle, DownloadService.FORMAT_M4A, "best", false)
+                dialog.dismiss()
+            }
+            view.findViewById<View>(R.id.btnPlaylistM4a).setOnClickListener {
+                startDownload(url, sheetTitle, DownloadService.FORMAT_M4A, "best", true)
                 dialog.dismiss()
             }
             btnMp4.setOnClickListener {
