@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing or new release tag (e.g. v2.2.0)'
+        description: 'Existing or new release tag (e.g. v2.2.1)'
         required: true
-        default: 'v2.2.0'
+        default: 'v2.2.1'
 
 permissions:
   contents: write
@@ -62,8 +62,8 @@ jobs:
 
           OUT="app/build/outputs/apk/release"
           mkdir -p dist
-          cp "${OUT}/app-arm64-v8a-release.apk" "dist/FreeTube-${TAG}-arm64.apk"
-          cp "${OUT}/app-armeabi-v7a-release.apk" "dist/FreeTube-${TAG}-armv7.apk"
+          cp "${OUT}/app-arm64-v8a-release.apk" "dist/YT-Freemium-${TAG}-arm64.apk"
+          cp "${OUT}/app-armeabi-v7a-release.apk" "dist/YT-Freemium-${TAG}-armv7.apk"
           ls -lh dist/
 
       - name: Upload APKs to GitHub Release
@@ -73,13 +73,13 @@ jobs:
           TAG="${{ steps.pkg.outputs.tag }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              "dist/FreeTube-${TAG}-arm64.apk" \
-              "dist/FreeTube-${TAG}-armv7.apk" \
+              "dist/YT-Freemium-${TAG}-arm64.apk" \
+              "dist/YT-Freemium-${TAG}-armv7.apk" \
               --clobber
           else
             gh release create "$TAG" \
-              "dist/FreeTube-${TAG}-arm64.apk" \
-              "dist/FreeTube-${TAG}-armv7.apk" \
-              --title "FreeTube ${TAG}" \
+              "dist/YT-Freemium-${TAG}-arm64.apk" \
+              "dist/YT-Freemium-${TAG}-armv7.apk" \
+              --title "YT Freemium ${TAG}" \
               --generate-notes
           fi

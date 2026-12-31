@@ -79,7 +79,7 @@ class PlaybackBridge(
     fun mayAutoResume(): Boolean = canAutoResume()
 
     private fun cleanTitle(raw: String): String {
-        return raw.replace(" - YouTube", "").trim().ifEmpty { "FreeTube" }
+        return raw.replace(" - YouTube", "").trim().ifEmpty { "YT Freemium" }
     }
 
     companion object {
@@ -213,7 +213,7 @@ class PlaybackBridge(
                     if (window.$BRIDGE_NAME) {
                         window.$BRIDGE_NAME.notifyPlayback(
                             playing,
-                            document.title || 'FreeTube',
+                            document.title || 'YT Freemium',
                             location.href,
                             posMs,
                             durMs,
@@ -883,7 +883,7 @@ class PlaybackBridge(
                         lastUrl = location.href;
                         lastTitle = document.title;
                         if (window.$BRIDGE_NAME) {
-                            window.$BRIDGE_NAME.notifyNavigation(lastUrl, lastTitle || 'FreeTube');
+                            window.$BRIDGE_NAME.notifyNavigation(lastUrl, lastTitle || 'YT Freemium');
                         }
                         syncState();
                     } else if (tickCount % 3 === 0) {

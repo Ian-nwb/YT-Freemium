@@ -1,4 +1,6 @@
-# FreeTube
+# YT Freemium
+
+> Unofficial. Not made by, affiliated with, or endorsed by YouTube or Google. Formerly called FreeTube.
 
 Minimalist native Android Kotlin YouTube client with background & screen-off playback, data-saver modes, and on-device MP3/MP4 downloads. Zero third-party ads, zero trackers—only YouTube's native web experience.
 
@@ -19,7 +21,7 @@ Minimalist native Android Kotlin YouTube client with background & screen-off pla
 - **Fullscreen Swipe Gestures:** Swipe up/down on the left for brightness and on the right for volume (toggleable on/off), with floating controls automatically hidden in fullscreen.
 - **Touch Lock (Screen Lock):** Lock the screen during playback to prevent accidental taps in bed or in a pocket (off by default; turn on Screen Lock in Controls & Focus).
 - **Equalizer & Volume Boost (Bypass Volume):** Toggleable Web Audio 3-band EQ (`Flat`, `Bass Boost`, `Vocal`, `Rock`, `Late Night`) and volume boost up to `250%` with a soft limiter.
-- **Custom Start Page & Share-to-FreeTube:** Launch directly into **Home**, **Subscriptions**, **Search**, or **Downloads**, and share any YouTube link from other apps straight into FreeTube.
+- **Custom Start Page & Share to YT Freemium:** Launch directly into **Home**, **Subscriptions**, **Search**, or **Downloads**, and share any YouTube link from other apps straight into YT Freemium.
 - **Focus Filters:** Optional toggles to hide **Shorts**, **Comments**, and **Related Videos**.
 - **Auto Skip Ads:** Automatically clicks YouTube's Skip button as soon as it becomes available (for 1-of-2 or single skippable ads), while waiting naturally for unskippable ads.
 - **No "Still Watching?" Pause:** Optional toggle (on by default) that prevents YouTube's idle "Video paused. Continue watching?" prompt from interrupting playback.

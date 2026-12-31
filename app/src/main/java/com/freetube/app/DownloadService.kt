@@ -119,7 +119,7 @@ class DownloadService : Service() {
                             YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "Download engine is already up to date"
                             null -> "Update failed — check internet connection"
                         }
-                        notifyResult("FreeTube", msg)
+                        notifyResult("YT Freemium", msg)
                         statusListener?.invoke(msg)
                     } catch (e: Exception) {
                         Log.e("DownloadService", "Update failed", e)

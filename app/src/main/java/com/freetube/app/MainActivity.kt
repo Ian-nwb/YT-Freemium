@@ -137,7 +137,7 @@ class MainActivity : AppCompatActivity() {
     private var videoHeight = 9
 
     private var currentUrl: String = ""
-    private var currentTitle: String = "FreeTube"
+    private var currentTitle: String = "YT Freemium"
     private var isPlaying: Boolean = false
     private var isTouchLocked: Boolean = false
     private var isWebFullscreen: Boolean = false
@@ -812,7 +812,7 @@ class MainActivity : AppCompatActivity() {
         if (sameVideo) return
 
         currentUrl = url
-        currentTitle = "FreeTube"
+        currentTitle = "YT Freemium"
         holdPortrait = false
         videoWidth = 16
         videoHeight = 9
