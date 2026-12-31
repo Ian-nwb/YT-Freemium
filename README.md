@@ -3,6 +3,9 @@
 Minimalist native Android Kotlin YouTube client with background & screen-off playback, data-saver modes, and on-device MP3/MP4 downloads. Zero third-party ads, zero trackers—only YouTube's native web experience.
 
 ## Features
+- **Native App Shell:** Native top bar, bottom navigation (Home, Shorts, Subscriptions, You), pull-to-refresh, offline screen, and a search screen with suggestions and history. The website's own header and tab bar are hidden.
+- **Live Mini Player:** Pull the video down (or press Back) to keep watching in a docked player while you browse. Tapping a channel or playlist docks the video instead of stopping it.
+- **No Preview Autoplay:** Stops videos from playing by themselves in the feed (toggle in the floating button).
 - **Background & Screen-Off Playback:** Keeps audio playing when switching apps or locking the screen via a foreground media service.
 - **Lock-Screen Media Controls:** Video artwork, live scrubbable seekbar, Previous / -10s / Play-Pause / +10s / Next, and headphone unplug auto-pause.
 - **Data Saver Play Modes:** Switch between **Normal**, **Audio Only** (144p hidden stream), and **Video Only** (muted 360p).
@@ -25,3 +28,11 @@ gradle assembleRelease
 ```
 
 APKs are generated under `app/build/outputs/apk/release/` (including the smaller `arm64-v8a` split for 64-bit Android devices).
+
+### Signing
+Releases need one permanent signing key, or Android refuses to install an update over the old version. Create it once, keep a backup, and add it as a repository secret named `KEYSTORE_BASE64`:
+
+```bash
+keytool -genkeypair -keystore freetube-release.jks -alias freetube -keyalg RSA -keysize 2048 -validity 10000 -storepass freetube_release_pass -keypass freetube_release_pass -dname "CN=FreeTube"
+gh secret set KEYSTORE_BASE64 --body "$(base64 -w0 freetube-release.jks)"
+```

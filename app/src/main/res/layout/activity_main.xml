@@ -7,95 +7,348 @@
     android:background="@color/bg_dark"
     android:fitsSystemWindows="true">
 
-    <!-- Primary Player WebView (always stays full-size so YouTube/Chromium never pauses on resize) -->
+    <!-- Browse surface: native top bar over the feed WebView -->
+    <FrameLayout
+        android:id="@+id/browseArea"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginBottom="@dimen/nav_height"
+        android:background="@color/bg_dark"
+        android:clipChildren="true">
+
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/browseRefresh"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="@dimen/topbar_height">
+
+            <WebView
+                android:id="@+id/browseWebView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/bg_dark" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+        <com.google.android.material.progressindicator.CircularProgressIndicator
+            android:id="@+id/browseSpinner"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:indeterminate="true"
+            app:indicatorColor="@color/text_secondary"
+            app:indicatorSize="36dp"
+            app:trackThickness="3dp" />
+
+        <LinearLayout
+            android:id="@+id/errorView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="@dimen/topbar_height"
+            android:background="@color/bg_dark"
+            android:clickable="true"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvErrorTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="You\'re offline"
+                android:textColor="@color/text_primary"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/tvErrorMessage"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Check your connection, or watch your downloads."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRetry"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="Try again"
+                android:textColor="@color/bg_dark"
+                app:backgroundTint="@color/text_primary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnErrorDownloads"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Go to downloads"
+                android:textColor="@color/text_primary" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/topBar"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/topbar_height"
+            android:background="@color/bg_dark"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp">
+
+            <ImageButton
+                android:id="@+id/btnTopBack"
+                style="@style/TopBarButton"
+                android:contentDescription="Back"
+                android:src="@drawable/ic_back"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvTopTitle"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:maxLines="1"
+                android:text="@string/app_name"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnTopFilter"
+                style="@style/TopBarButton"
+                android:contentDescription="Search filters"
+                android:src="@drawable/ic_tune"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/btnTopDownloads"
+                style="@style/TopBarButton"
+                android:contentDescription="Downloads"
+                android:src="@drawable/ic_download" />
+
+            <ImageButton
+                android:id="@+id/btnTopSearch"
+                style="@style/TopBarButton"
+                android:contentDescription="Search"
+                android:src="@drawable/ic_search" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Bottom navigation -->
+    <LinearLayout
+        android:id="@+id/bottomNav"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/nav_height"
+        android:layout_gravity="bottom"
+        android:background="@color/bg_dark"
+        android:baselineAligned="false"
+        android:clickable="true"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/navHome"
+            style="@style/NavItem">
+
+            <ImageView
+                style="@style/NavIcon"
+                android:src="@drawable/ic_nav_home_on" />
+
+            <TextView
+                style="@style/NavLabel"
+                android:text="Home" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navShorts"
+            style="@style/NavItem">
+
+            <ImageView
+                style="@style/NavIcon"
+                android:src="@drawable/ic_nav_shorts" />
+
+            <TextView
+                style="@style/NavLabel"
+                android:text="Shorts" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navSubs"
+            style="@style/NavItem">
+
+            <ImageView
+                style="@style/NavIcon"
+                android:src="@drawable/ic_nav_subs" />
+
+            <TextView
+                style="@style/NavLabel"
+                android:text="Subscriptions" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/navYou"
+            style="@style/NavItem">
+
+            <ImageView
+                style="@style/NavIcon"
+                android:src="@drawable/ic_nav_you" />
+
+            <TextView
+                style="@style/NavLabel"
+                android:text="You" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Docked mini player; the live player WebView is scaled into its left slot -->
+    <FrameLayout
+        android:id="@+id/miniPlayerBar"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/mini_height"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="@dimen/nav_height"
+        android:background="@color/surface_mini"
+        android:clickable="true"
+        android:contentDescription="Expand player"
+        android:elevation="4dp"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginStart="@dimen/mini_video_width"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="4dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvMiniTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvMiniSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnMiniPlayPause"
+                style="@style/TopBarButton"
+                android:contentDescription="Play or pause"
+                android:src="@drawable/ic_pause" />
+
+            <ImageButton
+                android:id="@+id/btnMiniClose"
+                style="@style/TopBarButton"
+                android:contentDescription="Close player"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/miniProgress"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:layout_gravity="bottom"
+            android:max="1000"
+            android:progressBackgroundTint="#33FFFFFF"
+            android:progressDrawable="@drawable/mini_progress" />
+    </FrameLayout>
+
+    <!-- Player WebView: always laid out full size, only moved/scaled, so playback never pauses on resize -->
     <com.freetube.app.BackgroundWebView
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/bg_dark" />
+        android:background="@color/bg_dark"
+        android:elevation="6dp"
+        android:outlineProvider="none" />
 
-    <!-- Secondary browse WebView layered cleanly above player when in In-App Mini Player mode -->
-    <WebView
-        android:id="@+id/browseWebView"
+    <com.google.android.material.progressindicator.CircularProgressIndicator
+        android:id="@+id/playerSpinner"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="90dp"
+        android:elevation="7dp"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:indicatorColor="@color/text_primary"
+        app:indicatorSize="36dp"
+        app:trackThickness="3dp" />
+
+    <!-- Native search -->
+    <LinearLayout
+        android:id="@+id/searchOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginBottom="72dp"
         android:background="@color/bg_dark"
-        android:elevation="4dp"
-        android:visibility="gone" />
-
-    <!-- Docked In-App Mini Player Bar -->
-    <LinearLayout
-        android:id="@+id/miniPlayerBar"
-        android:layout_width="match_parent"
-        android:layout_height="72dp"
-        android:layout_gravity="bottom"
-        android:background="@color/surface_dark"
         android:clickable="true"
-        android:elevation="6dp"
-        android:focusable="true"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingEnd="8dp"
+        android:elevation="8dp"
+        android:orientation="vertical"
         android:visibility="gone">
 
-        <ImageView
-            android:id="@+id/ivMiniThumb"
-            android:layout_width="112dp"
-            android:layout_height="62dp"
-            android:background="#000000"
-            android:contentDescription="Video thumbnail"
-            android:scaleType="centerCrop" />
-
         <LinearLayout
-            android:id="@+id/miniTextArea"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/topbar_height"
             android:gravity="center_vertical"
-            android:orientation="vertical"
-            android:paddingEnd="4dp">
+            android:orientation="horizontal"
+            android:paddingStart="4dp"
+            android:paddingEnd="12dp">
 
-            <TextView
-                android:id="@+id/tvMiniTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
+            <ImageButton
+                android:id="@+id/btnSearchBack"
+                style="@style/TopBarButton"
+                android:contentDescription="Close search"
+                android:src="@drawable/ic_back" />
+
+            <EditText
+                android:id="@+id/etSearch"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_search_field"
+                android:hint="Search YouTube"
+                android:imeOptions="actionSearch|flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:inputType="text"
                 android:maxLines="1"
-                android:text="FreeTube"
+                android:paddingHorizontal="16dp"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textColorHint="@color/text_secondary"
+                android:textSize="16sp" />
 
-            <TextView
-                android:id="@+id/tvMiniSubtitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Playing • Tap to expand"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+            <ImageButton
+                android:id="@+id/btnSearchClear"
+                style="@style/TopBarButton"
+                android:contentDescription="Clear"
+                android:src="@drawable/ic_close"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/btnMiniPlayPause"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Play or Pause"
-            android:src="@drawable/ic_pause"
-            app:tint="@color/text_primary" />
-
-        <ImageButton
-            android:id="@+id/btnMiniClose"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Close Mini Player"
-            android:src="@drawable/ic_close"
-            app:tint="@color/text_secondary" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerSuggest"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
     </LinearLayout>
 
     <com.freetube.app.FullscreenGestureLayout
@@ -158,11 +411,11 @@
         android:layout_gravity="bottom|end"
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="72dp"
-        android:contentDescription="FreeTube controls and downloads"
+        android:contentDescription="Controls and downloads"
         android:elevation="10dp"
         app:backgroundTint="@color/surface_elevated"
         app:fabSize="mini"
-        app:srcCompat="@drawable/ic_download"
+        app:srcCompat="@drawable/ic_tune"
         app:tint="@color/text_primary" />
 
     <!-- Touch Lock Overlay -->

@@ -37,6 +37,7 @@ jobs:
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
             echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/freetube-release.jks
           else
+            echo "::warning::KEYSTORE_BASE64 is not set. This build gets a one-off key and cannot update an installed copy."
             keytool -genkeypair -v \
               -keystore app/freetube-release.jks \
               -keyalg RSA -keysize 2048 -validity 10000 \

@@ -11,7 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -22,11 +22,14 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Rational
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -35,11 +38,9 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -47,6 +48,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updateLayoutParams
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
@@ -56,11 +61,28 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
+    private enum class PlayerState { HIDDEN, EXPANDED, MINI, SHORTS }
+
+    private enum class Tab(val pivotClass: String, val url: String) {
+        HOME("pivot-w2w", "https://m.youtube.com/"),
+        SUBS("pivot-subs", "https://m.youtube.com/feed/subscriptions"),
+        YOU("pivot-you", "https://m.youtube.com/feed/you")
+    }
+
     private lateinit var webView: BackgroundWebView
     private lateinit var browseWebView: WebView
-    private lateinit var miniPlayerBar: LinearLayout
-    private lateinit var ivMiniThumb: ImageView
-    private lateinit var miniTextArea: LinearLayout
+    private lateinit var browseArea: FrameLayout
+    private lateinit var browseRefresh: SwipeRefreshLayout
+    private lateinit var browseSpinner: View
+    private lateinit var playerSpinner: View
+    private lateinit var errorView: View
+    private lateinit var bottomNav: LinearLayout
+    private lateinit var btnTopBack: ImageButton
+    private lateinit var btnTopFilter: ImageButton
+    private lateinit var tvTopTitle: TextView
+    private lateinit var search: SearchOverlay
+    private lateinit var miniPlayerBar: FrameLayout
+    private lateinit var miniProgress: ProgressBar
     private lateinit var tvMiniTitle: TextView
     private lateinit var tvMiniSubtitle: TextView
     private lateinit var btnMiniPlayPause: ImageButton
@@ -76,7 +98,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var audioManager: AudioManager
     private lateinit var powerManager: PowerManager
     private val uiHandler = Handler(Looper.getMainLooper())
-    private val thumbExecutor = Executors.newSingleThreadExecutor()
     private val hideHudRunnable = Runnable { tvGestureHud.visibility = View.GONE }
     private val hideUnlockBtnRunnable = Runnable { btnUnlockTouch.visibility = View.GONE }
 
@@ -99,15 +120,18 @@ class MainActivity : AppCompatActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
-    private var currentUrl: String = HOME_URL
+    private var playerState = PlayerState.HIDDEN
+    private var currentTab = Tab.HOME
+    private var browseFailed = false
+    private var suppressPip = false
+    private var videoWidth = 16
+    private var videoHeight = 9
+
+    private var currentUrl: String = ""
     private var currentTitle: String = "FreeTube"
     private var isPlaying: Boolean = false
-    private var serviceStarted: Boolean = false
     private var isTouchLocked: Boolean = false
     private var isWebFullscreen: Boolean = false
-    private var isInAppMiniPlayer: Boolean = false
-    private var browseLoaded: Boolean = false
-    private var lastMiniThumbVideoId: String? = null
 
     private var playbackMode: String = MODE_NORMAL
     private var defaultQuality: String = QUALITY_AUTO
@@ -118,6 +142,7 @@ class MainActivity : AppCompatActivity() {
     private var hideRelatedEnabled: Boolean = false
     private var autoSkipAdsEnabled: Boolean = true
     private var noIdlePauseEnabled: Boolean = true
+    private var noPreviewEnabled: Boolean = true
     private var swipeGesturesEnabled: Boolean = true
     private var screenLockFeatureEnabled: Boolean = true
     private var audioFxEnabled: Boolean = false
@@ -143,8 +168,16 @@ class MainActivity : AppCompatActivity() {
         webView = findViewById(R.id.webView)
         browseWebView = findViewById(R.id.browseWebView)
         miniPlayerBar = findViewById(R.id.miniPlayerBar)
-        ivMiniThumb = findViewById(R.id.ivMiniThumb)
-        miniTextArea = findViewById(R.id.miniTextArea)
+        miniProgress = findViewById(R.id.miniProgress)
+        browseArea = findViewById(R.id.browseArea)
+        browseRefresh = findViewById(R.id.browseRefresh)
+        browseSpinner = findViewById(R.id.browseSpinner)
+        playerSpinner = findViewById(R.id.playerSpinner)
+        errorView = findViewById(R.id.errorView)
+        bottomNav = findViewById(R.id.bottomNav)
+        btnTopBack = findViewById(R.id.btnTopBack)
+        btnTopFilter = findViewById(R.id.btnTopFilter)
+        tvTopTitle = findViewById(R.id.tvTopTitle)
         tvMiniTitle = findViewById(R.id.tvMiniTitle)
         tvMiniSubtitle = findViewById(R.id.tvMiniSubtitle)
         btnMiniPlayPause = findViewById(R.id.btnMiniPlayPause)
@@ -174,16 +207,24 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         setupBackNavigation()
         registerServiceListeners()
-        updateFloatingControlsVisibility()
+        val background = ContextCompat.getColor(this, R.color.bg_dark)
+        webView.setBackgroundColor(background)
+        browseWebView.setBackgroundColor(background)
+        setupShell()
+        setPlayerState(PlayerState.HIDDEN, animate = false)
+
+        val startTab = if (startPage == START_SUBS) Tab.SUBS else Tab.HOME
+        currentTab = startTab
+        updateNavUi()
+        browseWebView.loadUrl(startTab.url)
 
         val incomingUrl = extractIncomingUrl(intent)
-        if (incomingUrl != null) {
-            webView.loadUrl(incomingUrl)
-        } else {
-            webView.loadUrl(resolveStartPageUrl())
-            if (startPage == START_DOWNLOADS) {
-                startActivity(Intent(this, DownloadsActivity::class.java))
-            }
+        when {
+            // A recreated activity keeps its old intent; don't replay it
+            savedInstanceState != null -> Unit
+            incomingUrl != null -> openUrl(incomingUrl)
+            startPage == START_DOWNLOADS -> openDownloads()
+            startPage == START_SEARCH -> search.open("")
         }
     }
 
@@ -198,6 +239,7 @@ class MainActivity : AppCompatActivity() {
         hideRelatedEnabled = prefs.getBoolean(KEY_HIDE_RELATED, false)
         autoSkipAdsEnabled = prefs.getBoolean(KEY_AUTO_SKIP_ADS, true)
         noIdlePauseEnabled = prefs.getBoolean(KEY_NO_IDLE_PAUSE, true)
+        noPreviewEnabled = prefs.getBoolean(KEY_NO_PREVIEW, true)
         swipeGesturesEnabled = prefs.getBoolean(KEY_SWIPE_GESTURES, true)
         screenLockFeatureEnabled = prefs.getBoolean(KEY_SCREEN_LOCK_ENABLED, true)
         audioFxEnabled = prefs.getBoolean(KEY_AUDIO_FX_ENABLED, false)
@@ -218,6 +260,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean(KEY_HIDE_RELATED, hideRelatedEnabled)
             .putBoolean(KEY_AUTO_SKIP_ADS, autoSkipAdsEnabled)
             .putBoolean(KEY_NO_IDLE_PAUSE, noIdlePauseEnabled)
+            .putBoolean(KEY_NO_PREVIEW, noPreviewEnabled)
             .putBoolean(KEY_SWIPE_GESTURES, swipeGesturesEnabled)
             .putBoolean(KEY_SCREEN_LOCK_ENABLED, screenLockFeatureEnabled)
             .putBoolean(KEY_AUDIO_FX_ENABLED, audioFxEnabled)
@@ -228,33 +271,33 @@ class MainActivity : AppCompatActivity() {
             .apply()
     }
 
-    private fun resolveStartPageUrl(): String {
-        return when (startPage) {
-            START_SUBS -> "https://m.youtube.com/feed/subscriptions"
-            START_SEARCH -> "https://m.youtube.com/results?search_query="
-            else -> HOME_URL
-        }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractIncomingUrl(intent)?.let { url ->
-            exitInAppMiniPlayer(loadNewUrl = url)
-        }
+        extractIncomingUrl(intent)?.let { openUrl(it) }
     }
 
     private fun extractIncomingUrl(intent: Intent?): String? {
         if (intent == null) return null
-        if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
-            val match = URL_REGEX.find(shared)?.value ?: return null
-            val cleaned = match.trimEnd('.', ',', ')', ']', '>', '"', '\'')
-            return if (cleaned.startsWith("https://") || cleaned.startsWith("http://")) cleaned else null
+        val raw = if (intent.action == Intent.ACTION_SEND) {
+            URL_REGEX.find(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())?.value
+                ?.trimEnd('.', ',', ')', ']', '>', '"', '\'')
+        } else {
+            intent.data?.toString()
         }
-        val data = intent.data ?: return null
-        val url = data.toString()
-        return if (url.startsWith("https://") || url.startsWith("http://")) url else null
+        return raw?.let { YouTubeUrls.normalize(it) }
+    }
+
+    /** Opens any YouTube link on the right surface. */
+    private fun openUrl(url: String) {
+        search.close()
+        if (isVideoUrl(url)) {
+            playVideo(url)
+        } else {
+            if (playerState == PlayerState.SHORTS) closePlayer()
+            if (playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
+            browseWebView.loadUrl(url)
+        }
     }
 
     private fun requestRuntimePermissions() {
@@ -386,14 +429,19 @@ class MainActivity : AppCompatActivity() {
                 @JavascriptInterface
                 fun onVideoSelected(url: String) {
                     runOnUiThread {
-                        if (url.startsWith("https://") || url.startsWith("http://")) {
-                            exitInAppMiniPlayer(loadNewUrl = url)
-                        }
+                        YouTubeUrls.normalize(url)?.let { if (isVideoUrl(it)) playVideo(it) }
                     }
+                }
+
+                @JavascriptInterface
+                fun onSearch() {
+                    runOnUiThread { search.open("") }
                 }
             },
             "FreeTubeBrowse"
         )
+
+        addDocumentStartScript(browseWebView, PlaybackBridge.BROWSE_JS)
 
         browseWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -401,170 +449,406 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: ""
-                if (scheme == "intent" || scheme == "vnd.youtube") return true
-                val urlStr = uri.toString()
-                if (isVideoUrl(urlStr)) {
-                    exitInAppMiniPlayer(loadNewUrl = urlStr)
+                if (!request.isForMainFrame) return false
+                if (isVideoUrl(uri.toString())) {
+                    playVideo(uri.toString())
                     return true
                 }
-                val host = uri.host?.lowercase() ?: return false
-                val stayInApp = host.endsWith("youtube.com") ||
-                    host == "youtu.be" ||
-                    host.endsWith("google.com") ||
-                    host.endsWith("gstatic.com")
-                if (stayInApp) return false
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    true
-                } catch (_: Exception) {
-                    false
-                }
+                return handleExternalLink(uri)
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                browseFailed = false
+                injectBrowseScripts()
+                updateTopBar()
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
                 injectBrowseScripts()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                browseSpinner.visibility = View.GONE
+                browseRefresh.isRefreshing = false
+                updateBrowseNotice()
                 injectBrowseScripts()
+                updateTopBar()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    browseFailed = true
+                    updateBrowseNotice()
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                // The site navigates in-page, so this is the only signal for most page changes
+                if (url != null && isVideoUrl(url)) {
+                    if (browseWebView.canGoBack()) browseWebView.goBack()
+                    playVideo(url)
+                    return
+                }
+                tabForUrl(url)?.let {
+                    currentTab = it
+                    updateNavUi()
+                }
+                updateBrowseNotice()
+                updateTopBar()
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                recreate()
+                return true
             }
         }
+
+        browseWebView.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView?, title: String?) = updateTopBar()
+        }
+    }
+
+    /** Runs a script before the page's own code, so the web header never flashes in. */
+    private fun addDocumentStartScript(target: WebView, script: String) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(target, script, setOf("https://*.youtube.com"))
+        }
+    }
+
+    /** Keeps YouTube and Google sign-in inside the app and hands everything else to the system. */
+    private fun handleExternalLink(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "intent" || scheme == "vnd.youtube") return true
+        if ((scheme == "https" || scheme == "http") && YouTubeUrls.isInAppHost(uri.host)) return false
+        try {
+            launchAway(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Exception) {
+            Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show()
+        }
+        return true
     }
 
     private fun injectBrowseScripts() {
-        browseWebView.evaluateJavascript(PlaybackBridge.buildBrowseFilterJs(hideShortsEnabled), null)
-        browseWebView.evaluateJavascript(BROWSE_INTERCEPT_JS, null)
+        browseWebView.evaluateJavascript(PlaybackBridge.BROWSE_JS, null)
+        browseWebView.evaluateJavascript(
+            "window.__ftBrowseConfig && window.__ftBrowseConfig($hideShortsEnabled, $noPreviewEnabled);",
+            null
+        )
     }
+
+    // region Native shell
+
+    private fun setupShell() {
+        search = SearchOverlay(this, findViewById(R.id.searchOverlay)) { query ->
+            val link = YouTubeUrls.normalize(query)
+            openUrl(link ?: YouTubeUrls.search(query))
+        }
+
+        browseRefresh.setColorSchemeResources(R.color.text_primary)
+        browseRefresh.setProgressBackgroundColorSchemeResource(R.color.surface_elevated)
+        browseRefresh.setOnRefreshListener { browseWebView.reload() }
+
+        findViewById<View>(R.id.navHome).setOnClickListener { selectTab(Tab.HOME) }
+        findViewById<View>(R.id.navSubs).setOnClickListener { selectTab(Tab.SUBS) }
+        findViewById<View>(R.id.navYou).setOnClickListener { selectTab(Tab.YOU) }
+        findViewById<View>(R.id.navShorts).setOnClickListener {
+            if (playerState != PlayerState.SHORTS) playVideo(SHORTS_URL)
+        }
+
+        btnTopBack.setOnClickListener { browseBack() }
+        btnTopFilter.setOnClickListener {
+            browseWebView.evaluateJavascript(
+                "(function(){var b=document.querySelector('.search-filter-icon');if(b)b.click();})();",
+                null
+            )
+        }
+        tvTopTitle.setOnClickListener {
+            YouTubeUrls.searchQuery(browseWebView.url)?.let { search.open(it) }
+        }
+        findViewById<View>(R.id.btnTopSearch).setOnClickListener {
+            search.open(YouTubeUrls.searchQuery(browseWebView.url).orEmpty())
+        }
+        findViewById<View>(R.id.btnTopDownloads).setOnClickListener { openDownloads() }
+        findViewById<View>(R.id.btnErrorDownloads).setOnClickListener { openDownloads() }
+        findViewById<View>(R.id.btnRetry).setOnClickListener {
+            if (needsSignIn()) {
+                browseWebView.loadUrl(SIGN_IN_URL)
+                return@setOnClickListener
+            }
+            errorView.visibility = View.GONE
+            browseSpinner.visibility = View.VISIBLE
+            browseWebView.reload()
+        }
+    }
+
+    /** YouTube serves an empty Subscriptions page when signed out. */
+    private fun needsSignIn(): Boolean =
+        !browseFailed && tabForUrl(browseWebView.url) == Tab.SUBS &&
+            CookieManager.getInstance().getCookie(Tab.HOME.url)?.contains("SAPISID=") != true
+
+    private fun updateBrowseNotice() {
+        val signIn = needsSignIn()
+        errorView.visibility = if (browseFailed || signIn) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.tvErrorTitle).text =
+            if (signIn) "Don't miss new videos" else "You're offline"
+        findViewById<TextView>(R.id.tvErrorMessage).text =
+            if (signIn) "Sign in to see your subscriptions." else "Check your connection, or watch your downloads."
+        findViewById<MaterialButton>(R.id.btnRetry).text = if (signIn) "Sign in" else "Try again"
+        findViewById<View>(R.id.btnErrorDownloads).visibility = if (signIn) View.GONE else View.VISIBLE
+    }
+
+    private fun openDownloads() = launchAway(Intent(this, DownloadsActivity::class.java))
+
+    /** Starts another activity without Auto PiP treating it as the user leaving the app. */
+    private fun launchAway(intent: Intent) {
+        suppressPip = true
+        updatePipParams()
+        startActivity(intent)
+    }
+
+    private fun tabForUrl(url: String?): Tab? {
+        val uri = url?.let { Uri.parse(it) } ?: return null
+        if (uri.host?.endsWith("youtube.com") != true) return null
+        return when (uri.path?.trimEnd('/')) {
+            "", null -> Tab.HOME
+            "/feed/subscriptions" -> Tab.SUBS
+            "/feed/you", "/feed/library" -> Tab.YOU
+            else -> null
+        }
+    }
+
+    private fun selectTab(tab: Tab) {
+        if (playerState == PlayerState.SHORTS) closePlayer()
+        val atRoot = tabForUrl(browseWebView.url) == tab
+        currentTab = tab
+        updateNavUi()
+        if (atRoot) {
+            // Same as the YouTube app: tapping the current tab scrolls up, or refreshes at the top
+            if (browseWebView.scrollY > 0) {
+                browseWebView.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'});", null)
+            } else {
+                browseRefresh.isRefreshing = true
+                browseWebView.reload()
+            }
+            return
+        }
+        if (YouTubeUrls.isYouTubeHost(browseWebView.url?.let { Uri.parse(it).host })) {
+            browseWebView.evaluateJavascript(
+                "window.__ftGoTab ? window.__ftGoTab('${tab.pivotClass}', '${tab.url}') : (location.href='${tab.url}');",
+                null
+            )
+        } else {
+            browseWebView.loadUrl(tab.url)
+        }
+    }
+
+    private fun updateNavUi() {
+        val shorts = playerState == PlayerState.SHORTS
+        fun mark(id: Int, on: Boolean, iconOn: Int, iconOff: Int) {
+            val item = findViewById<LinearLayout>(id)
+            (item.getChildAt(0) as ImageView).setImageResource(if (on) iconOn else iconOff)
+            item.isSelected = on
+        }
+        mark(R.id.navHome, !shorts && currentTab == Tab.HOME, R.drawable.ic_nav_home_on, R.drawable.ic_nav_home)
+        mark(R.id.navShorts, shorts, R.drawable.ic_nav_shorts_on, R.drawable.ic_nav_shorts)
+        mark(R.id.navSubs, !shorts && currentTab == Tab.SUBS, R.drawable.ic_nav_subs_on, R.drawable.ic_nav_subs)
+        mark(R.id.navYou, !shorts && currentTab == Tab.YOU, R.drawable.ic_nav_you_on, R.drawable.ic_nav_you)
+    }
+
+    private fun updateTopBar() {
+        val url = browseWebView.url
+        val query = YouTubeUrls.searchQuery(url)
+        val atRoot = url == null || tabForUrl(url) != null
+        btnTopBack.visibility = if (atRoot) View.GONE else View.VISIBLE
+        btnTopFilter.visibility = if (query != null) View.VISIBLE else View.GONE
+        tvTopTitle.text = when {
+            atRoot -> getString(R.string.app_name)
+            query != null -> query
+            else -> browseWebView.title.orEmpty().removeSuffix(" - YouTube").takeUnless {
+                it.isBlank() || it == "YouTube" || it.startsWith("http") || it.startsWith("m.youtube.com")
+            }.orEmpty()
+        }
+        tvTopTitle.textSize = if (atRoot) 20f else 17f
+    }
+
+    private fun browseBack() {
+        when {
+            tabForUrl(browseWebView.url) == null && browseWebView.canGoBack() -> browseWebView.goBack()
+            tabForUrl(browseWebView.url) != Tab.HOME -> selectTab(Tab.HOME)
+            else -> moveTaskToBack(true)
+        }
+    }
+
+    // endregion
+
+    // region Player surface
 
     private fun setupMiniPlayer() {
         webView.onPullDownToMiniPlayer = {
-            if (!isInAppMiniPlayer && isVideoUrl(currentUrl)) {
-                enterInAppMiniPlayer()
-            }
+            if (playerState == PlayerState.EXPANDED) setPlayerState(PlayerState.MINI)
         }
-
-        miniPlayerBar.setOnClickListener { exitInAppMiniPlayer() }
-        miniTextArea.setOnClickListener { exitInAppMiniPlayer() }
-        ivMiniThumb.setOnClickListener { exitInAppMiniPlayer() }
-
+        miniPlayerBar.setOnClickListener { setPlayerState(PlayerState.EXPANDED) }
         btnMiniPlayPause.setOnClickListener {
             webView.onResume()
             webView.resumeTimers()
             webView.evaluateJavascript("window.__ftToggle && window.__ftToggle();", null)
         }
-
-        btnMiniClose.setOnClickListener {
-            closeInAppMiniPlayer()
-        }
+        btnMiniClose.setOnClickListener { closePlayer() }
     }
 
-    private fun enterInAppMiniPlayer() {
-        if (isInAppMiniPlayer || !isVideoUrl(currentUrl) || customView != null) return
-        isInAppMiniPlayer = true
+    private fun playVideo(url: String) {
+        val shorts = YouTubeUrls.isShorts(url)
+        val sameVideo = !shorts && playerState != PlayerState.HIDDEN &&
+            extractVideoId(url) != null && extractVideoId(url) == extractVideoId(currentUrl)
+        setPlayerState(if (shorts) PlayerState.SHORTS else PlayerState.EXPANDED)
+        if (sameVideo) return
 
-        // Keep webView full-size (never resize!) so Chromium & YouTube never pause or shrink the video
-        webView.keepActive = isPlaying
-        webView.onResume()
-        webView.resumeTimers()
-        webView.evaluateJavascript("window.__ftResetPullTouch && window.__ftResetPullTouch();", null)
-
-        if (!browseLoaded) {
-            browseLoaded = true
-            browseWebView.loadUrl(HOME_URL)
-        } else {
-            injectBrowseScripts()
-        }
-
-        browseWebView.visibility = View.VISIBLE
-        miniPlayerBar.visibility = View.VISIBLE
-        updateMiniPlayerUi()
-        updateFloatingControlsVisibility()
+        currentUrl = url
+        currentTitle = "FreeTube"
+        videoWidth = 16
+        videoHeight = 9
+        playerSpinner.visibility = View.VISIBLE
+        webView.loadUrl(url)
     }
 
-    private fun exitInAppMiniPlayer(loadNewUrl: String? = null) {
-        if (!isInAppMiniPlayer) {
-            if (loadNewUrl != null) webView.loadUrl(loadNewUrl)
-            return
-        }
-        isInAppMiniPlayer = false
-
-        miniPlayerBar.visibility = View.GONE
-        browseWebView.visibility = View.GONE
-        webView.requestFocus()
-
-        if (loadNewUrl != null) {
-            webView.loadUrl(loadNewUrl)
-        }
-        updateFloatingControlsVisibility()
-    }
-
-    private fun closeInAppMiniPlayer() {
-        val browseUrl = browseWebView.url
+    private fun closePlayer() {
         webView.evaluateJavascript("window.__ftPause && window.__ftPause();", null)
-        exitInAppMiniPlayer(
-            loadNewUrl = if (!browseUrl.isNullOrBlank() && browseUrl.startsWith("https://")) browseUrl else HOME_URL
-        )
+        webView.keepActive = false
+        webView.loadUrl("about:blank")
+        isPlaying = false
+        currentUrl = ""
+        playerSpinner.visibility = View.GONE
+        PlaybackService.release()
+        setPlayerState(PlayerState.HIDDEN)
     }
 
-    private fun extractVideoId(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        return try {
-            val uri = Uri.parse(url)
-            val v = uri.getQueryParameter("v")
-            if (!v.isNullOrBlank()) return v
-            val segs = uri.pathSegments
-            if (segs.size >= 2 && segs[0] == "shorts") return segs[1]
-            if (uri.host == "youtu.be" && segs.isNotEmpty()) return segs[0]
-            null
-        } catch (_: Exception) {
-            null
+    private fun setPlayerState(state: PlayerState, animate: Boolean = true) {
+        val previous = playerState
+        playerState = state
+        val navHeight = resources.getDimensionPixelSize(R.dimen.nav_height)
+        val miniHeight = resources.getDimensionPixelSize(R.dimen.mini_height)
+        val mini = state == PlayerState.MINI
+
+        webView.animate().cancel()
+        webView.acceptsTouch = state == PlayerState.EXPANDED || state == PlayerState.SHORTS
+        webView.visibility = if (state == PlayerState.HIDDEN) View.INVISIBLE else View.VISIBLE
+        miniPlayerBar.visibility = if (mini) View.VISIBLE else View.GONE
+        browseArea.updateLayoutParams<FrameLayout.LayoutParams> {
+            bottomMargin = navHeight + if (mini) miniHeight else 0
+        }
+        webView.updateLayoutParams<FrameLayout.LayoutParams> {
+            bottomMargin = if (state == PlayerState.SHORTS) navHeight else 0
+        }
+
+        if (state == PlayerState.EXPANDED || state == PlayerState.SHORTS) {
+            // Nothing in the feed is visible, so let it idle
+            browseWebView.onPause()
+        } else {
+            browseWebView.onResume()
+        }
+
+        if (mini) {
+            webView.keepActive = isPlaying
+            webView.onResume()
+            webView.resumeTimers()
+            webView.evaluateJavascript("window.__ftResetPullTouch && window.__ftResetPullTouch();", null)
+            dockPlayer(animate)
+            updateMiniPlayerUi()
+        } else {
+            undockPlayer(animate && previous == PlayerState.MINI && state == PlayerState.EXPANDED)
+        }
+        updateNavUi()
+        updateFloatingControlsVisibility()
+        updatePipParams()
+    }
+
+    /**
+     * Shrinks the live player into the mini bar with view transforms only. The WebView keeps its
+     * full layout size, because a real resize makes the site pause or collapse the video.
+     */
+    private fun dockPlayer(animate: Boolean) {
+        webView.evaluateJavascript("window.__ftPlayerRect ? window.__ftPlayerRect() : ''") { raw ->
+            if (playerState != PlayerState.MINI) return@evaluateJavascript
+            val width = webView.width.toFloat()
+            if (width <= 0f) return@evaluateJavascript
+            val parts = raw.trim('"').split(',').mapNotNull { it.toFloatOrNull() }
+            val pxPerCss = if (parts.size == 3 && parts[2] > 0f) width / parts[2] else 1f
+            val top = if (parts.size == 3) parts[0] * pxPerCss else 0f
+            val height = if (parts.size == 3) parts[1] * pxPerCss else width * 9f / 16f
+
+            val slotWidth = resources.getDimension(R.dimen.mini_video_width)
+            val slotHeight = resources.getDimension(R.dimen.mini_height)
+            val slotTop = webView.height - resources.getDimension(R.dimen.nav_height) - slotHeight
+            val scale = minOf(slotWidth / width, slotHeight / height)
+
+            webView.clipBounds = Rect(0, top.roundToInt(), width.roundToInt(), (top + height).roundToInt())
+            webView.pivotX = 0f
+            webView.pivotY = 0f
+            webView.animate()
+                .scaleX(scale)
+                .scaleY(scale)
+                .translationX((slotWidth - width * scale) / 2f)
+                .translationY(slotTop + (slotHeight - height * scale) / 2f - top * scale)
+                .setDuration(if (animate) DOCK_MS else 0L)
+                .start()
         }
     }
 
-    private fun updateMiniPlayerUi() {
-        if (!isInAppMiniPlayer) return
-        tvMiniTitle.text = currentTitle
-        tvMiniSubtitle.text = if (isPlaying) "Playing • Tap to expand" else "Paused • Tap to expand"
-        btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+    private fun undockPlayer(animate: Boolean) {
+        webView.clipBounds = null
+        if (animate) {
+            webView.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
+                .setDuration(DOCK_MS).start()
+        } else {
+            webView.scaleX = 1f
+            webView.scaleY = 1f
+            webView.translationX = 0f
+            webView.translationY = 0f
+        }
+    }
 
-        val videoId = extractVideoId(currentUrl)
-        if (videoId != null && videoId != lastMiniThumbVideoId) {
-            lastMiniThumbVideoId = videoId
-            thumbExecutor.execute {
-                val bmp = try {
-                    val conn = URL("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
-                        .openConnection() as HttpURLConnection
-                    conn.connectTimeout = 4000
-                    conn.readTimeout = 4000
-                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                } catch (_: Exception) {
-                    null
-                }
-                if (bmp != null) {
-                    runOnUiThread {
-                        if (lastMiniThumbVideoId == videoId) {
-                            ivMiniThumb.setImageBitmap(bmp)
-                        }
-                    }
-                }
+    private fun refreshPlayerBounds() {
+        if (playerState != PlayerState.EXPANDED) return
+        webView.evaluateJavascript("window.__ftPlayerRect ? window.__ftPlayerRect() : ''") { raw ->
+            val parts = raw.trim('"').split(',').mapNotNull { it.toFloatOrNull() }
+            if (parts.size == 3 && parts[2] > 0f) {
+                webView.playerBottomPx = (parts[0] + parts[1]) * webView.width / parts[2]
             }
+        }
+    }
+
+    // endregion
+
+    private fun extractVideoId(url: String?): String? = YouTubeUrls.videoId(url)
+
+    private fun updateMiniPlayerUi(positionMs: Long = -1L, durationMs: Long = -1L) {
+        if (playerState != PlayerState.MINI) return
+        tvMiniTitle.text = currentTitle
+        tvMiniSubtitle.text = if (isPlaying) "Playing" else "Paused"
+        btnMiniPlayPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        if (positionMs >= 0 && durationMs > 0) {
+            miniProgress.progress = (positionMs * 1000 / durationMs).toInt()
         }
     }
 
     private fun isFullscreenNow(): Boolean {
         val landscapeVideo =
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                isVideoUrl(currentUrl) && !isInAppMiniPlayer
+                playerState == PlayerState.EXPANDED
         return customView != null || isWebFullscreen || landscapeVideo
     }
 
     private fun updateFloatingControlsVisibility() {
         val fs = isFullscreenNow()
-        webView.canPullDownMinimize = isVideoUrl(currentUrl) &&
-            !isInAppMiniPlayer &&
+        webView.canPullDownMinimize = playerState == PlayerState.EXPANDED &&
             !fs &&
             !isInPictureInPictureMode &&
             !isTouchLocked
@@ -573,11 +857,17 @@ class MainActivity : AppCompatActivity() {
             fabDownload.visibility = View.GONE
             tvModeBadge.visibility = View.GONE
         } else {
-            val fabLp = fabDownload.layoutParams as FrameLayout.LayoutParams
-            val targetBottom = dpToPx(if (isInAppMiniPlayer) 88 else 72)
-            if (fabLp.bottomMargin != targetBottom) {
-                fabLp.bottomMargin = targetBottom
-                fabDownload.layoutParams = fabLp
+            // Shorts keeps its like/comment buttons bottom-right, so the button moves up there
+            val margin = when (playerState) {
+                PlayerState.HIDDEN -> 52 + 16
+                PlayerState.MINI -> 52 + 60 + 16
+                else -> 24
+            }
+            fabDownload.updateLayoutParams<FrameLayout.LayoutParams> {
+                gravity = Gravity.END or
+                    if (playerState == PlayerState.SHORTS) Gravity.TOP else Gravity.BOTTOM
+                topMargin = dpToPx(8)
+                bottomMargin = dpToPx(margin)
             }
             fabDownload.visibility = View.VISIBLE
             updateModeBadge()
@@ -610,31 +900,36 @@ class MainActivity : AppCompatActivity() {
         val bridge = PlaybackBridge(
             onPlaybackChanged = { playing, title, url, positionMs, durationMs, speed ->
                 runOnUiThread {
+                    // Late messages from a page that was just closed
+                    if (playerState == PlayerState.HIDDEN) return@runOnUiThread
+                    val changed = isPlaying != playing
                     isPlaying = playing
                     webView.keepActive = playing
                     currentTitle = title
                     currentUrl = url
-                    updateMiniPlayerUi()
-                    if (playing || serviceStarted) {
-                        syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
-                    }
+                    updateMiniPlayerUi(positionMs, durationMs)
+                    if (changed) updatePipParams()
+                    if (playing) playerSpinner.visibility = View.GONE
+                    syncPlaybackService(playing, title, url, positionMs, durationMs, speed)
                 }
             },
             onUrlChanged = { url, title ->
                 runOnUiThread {
+                    if (playerState == PlayerState.HIDDEN) return@runOnUiThread
                     currentUrl = url
                     currentTitle = title
                     updateMiniPlayerUi()
+                    refreshPlayerBounds()
                     updateFloatingControlsVisibility()
                 }
             },
             onVideoEnded = {
                 runOnUiThread {
                     if (PlaybackService.sleepOnTrackEnd) {
-                        val intent = Intent(this, PlaybackService::class.java).apply {
-                            action = PlaybackService.ACTION_VIDEO_ENDED
-                        }
-                        ContextCompat.startForegroundService(this, intent)
+                        // The page already paused itself and is holding back autoplay
+                        PlaybackService.clearSleepAtTrackEnd()
+                        applyConfigToWebView()
+                        updateFloatingControlsVisibility()
                     }
                 }
             },
@@ -648,9 +943,23 @@ class MainActivity : AppCompatActivity() {
                     isWebFullscreen = isFs
                     updateFloatingControlsVisibility()
                 }
-            }
+            },
+            onVideoSize = { w, h ->
+                runOnUiThread {
+                    videoWidth = w
+                    videoHeight = h
+                    refreshPlayerBounds()
+                    updatePipParams()
+                }
+            },
+            onOpenBrowse = { url ->
+                runOnUiThread { YouTubeUrls.normalize(url)?.let { openUrl(it) } }
+            },
+            canAutoResume = { audioManager.mode == AudioManager.MODE_NORMAL }
         )
         webView.addJavascriptInterface(bridge, PlaybackBridge.BRIDGE_NAME)
+
+        addDocumentStartScript(webView, PlaybackBridge.BACKGROUND_PLAY_JS)
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -658,40 +967,67 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return false
-                val scheme = uri.scheme?.lowercase() ?: ""
-                if (scheme == "intent" || scheme == "vnd.youtube") return true
-                val host = uri.host?.lowercase() ?: return false
-                val stayInApp = host.endsWith("youtube.com") ||
-                    host == "youtu.be" ||
-                    host.endsWith("google.com") ||
-                    host.endsWith("gstatic.com") ||
-                    host.endsWith("googlevideo.com") ||
-                    host.endsWith("ytimg.com") ||
-                    host.endsWith("doubleclick.net") ||
-                    host.endsWith("googleadservices.com")
-
-                if (stayInApp) return false
-
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    true
-                } catch (_: Exception) {
-                    false
+                if (!request.isForMainFrame) return false
+                val url = uri.toString()
+                if (YouTubeUrls.isYouTubeHost(uri.host) && !isVideoUrl(url) && uri.path != "/shorts") {
+                    openUrl(url)
+                    return true
                 }
+                return handleExternalLink(uri)
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                url?.let { currentUrl = it }
+                if (url == null || url == BLANK) return
+                currentUrl = url
                 injectBackgroundScript()
                 updateFloatingControlsVisibility()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                url?.let { currentUrl = it }
+                if (url == null || url == BLANK) {
+                    if (playerState == PlayerState.HIDDEN) webView.clearHistory()
+                    return
+                }
+                currentUrl = url
+                playerSpinner.visibility = View.GONE
                 injectBackgroundScript()
+                refreshPlayerBounds()
                 updateFloatingControlsVisibility()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true && playerState != PlayerState.HIDDEN) {
+                    closePlayer()
+                    Toast.makeText(this@MainActivity, "Couldn't load the video", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (url == null || url == BLANK || playerState == PlayerState.HIDDEN) return
+                // The page moved to something that is not a video: hand it to the browse surface
+                val uri = Uri.parse(url)
+                if (YouTubeUrls.isYouTubeHost(uri.host) && !isVideoUrl(url) && uri.path != "/shorts") {
+                    closePlayer()
+                    browseWebView.loadUrl(url)
+                    return
+                }
+                // Shorts opened from a watch page, or the reverse
+                val target = if (YouTubeUrls.isShorts(url)) PlayerState.SHORTS else PlayerState.EXPANDED
+                if (isVideoUrl(url) && playerState != PlayerState.MINI && playerState != target) {
+                    setPlayerState(target, animate = false)
+                }
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                recreate()
+                return true
             }
         }
 
@@ -705,7 +1041,11 @@ class MainActivity : AppCompatActivity() {
                 customViewCallback = callback
                 fullscreenContainer.addView(view)
                 fullscreenContainer.visibility = View.VISIBLE
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                requestedOrientation = if (videoHeight > videoWidth) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
                 setFullscreenSystemBars(true)
                 updateFloatingControlsVisibility()
             }
@@ -716,6 +1056,8 @@ class MainActivity : AppCompatActivity() {
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
                 fullscreenContainer.visibility = View.GONE
+                brightnessLevel = -1f
+                window.attributes = window.attributes.apply { screenBrightness = -1f }
                 tvGestureHud.visibility = View.GONE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 setFullscreenSystemBars(false)
@@ -726,11 +1068,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (playerState == PlayerState.MINI) webView.post { dockPlayer(animate = false) }
         updateFloatingControlsVisibility()
     }
 
     private fun dispatchNativeTap(normX: Float, normY: Float) {
         val targetView: View = if (customView != null) fullscreenContainer else webView
+        val send: (MotionEvent) -> Unit = { event ->
+            if (targetView === webView) webView.injectTouch(event) else targetView.dispatchTouchEvent(event)
+        }
         val w = targetView.width
         val h = targetView.height
         if (w <= 0 || h <= 0) return
@@ -740,13 +1086,13 @@ class MainActivity : AppCompatActivity() {
         val downTime = SystemClock.uptimeMillis()
 
         val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0)
-        targetView.dispatchTouchEvent(down)
+        send(down)
         down.recycle()
 
         uiHandler.postDelayed({
             val upTime = SystemClock.uptimeMillis()
             val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0)
-            targetView.dispatchTouchEvent(up)
+            send(up)
             up.recycle()
         }, 45)
     }
@@ -761,7 +1107,7 @@ class MainActivity : AppCompatActivity() {
             "'$playbackMode', '$defaultQuality', $loopEnabled, $playbackSpeed, " +
             "$hideShortsEnabled, $hideCommentsEnabled, $hideRelatedEnabled, " +
             "$autoSkipAdsEnabled, $noIdlePauseEnabled, " +
-            "$audioFxEnabled, '$eqPreset', $volumeBoost);"
+            "$audioFxEnabled, '$eqPreset', $volumeBoost, ${PlaybackService.sleepOnTrackEnd});"
         webView.evaluateJavascript(js, null)
     }
 
@@ -790,23 +1136,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (autoPipEnabled &&
-            powerManager.isInteractive &&
+    private fun canAutoPip(): Boolean =
+        autoPipEnabled &&
+            !suppressPip &&
             isPlaying &&
             playbackMode != MODE_AUDIO_ONLY &&
-            isVideoUrl(currentUrl) &&
-            !isInPictureInPictureMode &&
+            playerState != PlayerState.HIDDEN &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-        ) {
-            try {
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                    .build()
-                enterPictureInPictureMode(params)
-            } catch (_: Exception) {}
+
+    private fun buildPipParams(): PictureInPictureParams {
+        // Android rejects ratios outside roughly 0.42 to 2.39
+        val ratio = (videoWidth.toFloat() / videoHeight).coerceIn(0.42f, 2.38f)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(canAutoPip())
+            builder.setSeamlessResizeEnabled(false)
         }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { setPictureInPictureParams(buildPipParams()) } catch (_: Exception) {}
+        }
+    }
+
+    private fun enterPip(): Boolean = try {
+        enterPictureInPictureMode(buildPipParams())
+    } catch (_: Exception) {
+        false
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ enters PiP by itself through setAutoEnterEnabled
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            canAutoPip() && powerManager.isInteractive && !isInPictureInPictureMode
+        ) {
+            enterPip()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        suppressPip = false
+        updatePipParams()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -814,6 +1189,18 @@ class MainActivity : AppCompatActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            search.close()
+            if (playerState == PlayerState.MINI) setPlayerState(PlayerState.EXPANDED, animate = false)
+        }
+        // Without this the PiP window shows a shrunken web page instead of just the video
+        val videoOnly = isInPictureInPictureMode && customView == null
+        webView.evaluateJavascript("window.__ftSetPip && window.__ftSetPip($videoOnly);", null)
+        if (playerState == PlayerState.SHORTS) {
+            webView.updateLayoutParams<FrameLayout.LayoutParams> {
+                bottomMargin = if (isInPictureInPictureMode) 0 else resources.getDimensionPixelSize(R.dimen.nav_height)
+            }
+        }
         updateFloatingControlsVisibility()
     }
 
@@ -828,10 +1215,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun isVideoUrl(url: String): Boolean {
-        val path = try { Uri.parse(url).path } catch (_: Exception) { null } ?: return false
-        return path.startsWith("/watch") || path.startsWith("/shorts/")
-    }
+    private fun isVideoUrl(url: String): Boolean = YouTubeUrls.isVideo(url)
 
     private fun isPlaylistUrl(url: String): Boolean {
         return try {
@@ -865,6 +1249,7 @@ class MainActivity : AppCompatActivity() {
         val chipAutoPip = view.findViewById<Chip>(R.id.chipAutoPip)
         val chipAutoSkipAds = view.findViewById<Chip>(R.id.chipAutoSkipAds)
         val chipNoIdlePause = view.findViewById<Chip>(R.id.chipNoIdlePause)
+        val chipNoPreview = view.findViewById<Chip>(R.id.chipNoPreview)
         val chipHideShorts = view.findViewById<Chip>(R.id.chipHideShorts)
         val chipHideComments = view.findViewById<Chip>(R.id.chipHideComments)
         val chipHideRelated = view.findViewById<Chip>(R.id.chipHideRelated)
@@ -944,25 +1329,17 @@ class MainActivity : AppCompatActivity() {
             enableTouchLock()
         }
 
-        chipInAppMini.visibility = if (isVideoUrl(currentUrl) && !isInAppMiniPlayer) View.VISIBLE else View.GONE
+        chipInAppMini.visibility = if (playerState == PlayerState.EXPANDED) View.VISIBLE else View.GONE
         chipInAppMini.setOnClickListener {
             dialog.dismiss()
-            enterInAppMiniPlayer()
+            setPlayerState(PlayerState.MINI)
         }
 
+        chipMiniPlayer.visibility = if (playerState == PlayerState.HIDDEN) View.GONE else View.VISIBLE
         chipMiniPlayer.setOnClickListener {
             dialog.dismiss()
-            if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-                try {
-                    val params = PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(16, 9))
-                        .build()
-                    enterPictureInPictureMode(params)
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Mini Player not available right now", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                Toast.makeText(this, "Picture-in-Picture not supported on this device", Toast.LENGTH_SHORT).show()
+            if (!enterPip()) {
+                Toast.makeText(this, "Pop-out isn't available on this device", Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -1022,11 +1399,19 @@ class MainActivity : AppCompatActivity() {
             applyConfigToWebView()
         }
 
+        chipNoPreview.isChecked = noPreviewEnabled
+        chipNoPreview.setOnCheckedChangeListener { _, checked ->
+            noPreviewEnabled = checked
+            savePreferences()
+            injectBrowseScripts()
+        }
+
         chipHideShorts.isChecked = hideShortsEnabled
         chipHideShorts.setOnCheckedChangeListener { _, checked ->
             hideShortsEnabled = checked
             savePreferences()
             applyConfigToWebView()
+            injectBrowseScripts()
         }
 
         chipHideComments.isChecked = hideCommentsEnabled
@@ -1142,7 +1527,10 @@ class MainActivity : AppCompatActivity() {
                 else -> "Sleep timer: ${mins}m"
             }
             Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
-            tvSleepLabel.postDelayed({ updateFloatingControlsVisibility() }, 150)
+            tvSleepLabel.postDelayed({
+                applyConfigToWebView()
+                updateFloatingControlsVisibility()
+            }, 150)
         }
 
         // 7. Custom Start Page
@@ -1167,12 +1555,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 8. Downloads (Video + Playlist)
-        val url = currentUrl
+        // With no player open, the page being browsed can still be a playlist
+        val url = if (playerState == PlayerState.HIDDEN) browseWebView.url.orEmpty() else currentUrl
+        val sheetTitle = if (playerState == PlayerState.HIDDEN) {
+            browseWebView.title.orEmpty().removeSuffix(" - YouTube")
+        } else {
+            currentTitle
+        }
         val isVideo = isVideoUrl(url)
         val isPlaylist = isPlaylistUrl(url)
         if (isVideo || isPlaylist) {
             downloadSection.visibility = View.VISIBLE
-            tvTitle.text = currentTitle
+            tvTitle.text = sheetTitle
             singleDownloadRow.visibility = if (isVideo) View.VISIBLE else View.GONE
             playlistDownloadRow.visibility = if (isPlaylist) View.VISIBLE else View.GONE
 
@@ -1185,19 +1579,19 @@ class MainActivity : AppCompatActivity() {
             }
 
             btnMp3.setOnClickListener {
-                startDownload(url, currentTitle, DownloadService.FORMAT_MP3, "best", false)
+                startDownload(url, sheetTitle, DownloadService.FORMAT_MP3, "best", false)
                 dialog.dismiss()
             }
             btnMp4.setOnClickListener {
-                startDownload(url, currentTitle, DownloadService.FORMAT_MP4, selectedQuality(), false)
+                startDownload(url, sheetTitle, DownloadService.FORMAT_MP4, selectedQuality(), false)
                 dialog.dismiss()
             }
             btnPlaylistMp3.setOnClickListener {
-                startDownload(url, currentTitle, DownloadService.FORMAT_MP3, "best", true)
+                startDownload(url, sheetTitle, DownloadService.FORMAT_MP3, "best", true)
                 dialog.dismiss()
             }
             btnPlaylistMp4.setOnClickListener {
-                startDownload(url, currentTitle, DownloadService.FORMAT_MP4, selectedQuality(), true)
+                startDownload(url, sheetTitle, DownloadService.FORMAT_MP4, selectedQuality(), true)
                 dialog.dismiss()
             }
         } else {
@@ -1207,7 +1601,7 @@ class MainActivity : AppCompatActivity() {
         // 9. Offline Library & Engine Update
         btnOpenLibrary.setOnClickListener {
             dialog.dismiss()
-            startActivity(Intent(this, DownloadsActivity::class.java))
+            openDownloads()
         }
 
         btnUpdate.setOnClickListener {
@@ -1259,8 +1653,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(PlaybackService.EXTRA_DURATION_MS, durationMs)
             putExtra(PlaybackService.EXTRA_SPEED, speed)
         }
-        ContextCompat.startForegroundService(this, intent)
-        serviceStarted = true
+        PlaybackService.push(this, intent, playing)
     }
 
     private fun registerServiceListeners() {
@@ -1317,66 +1710,39 @@ class MainActivity : AppCompatActivity() {
                         uiHandler.postDelayed(hideUnlockBtnRunnable, 2500)
                     }
                     customView != null -> webView.webChromeClient?.onHideCustomView()
-                    isInAppMiniPlayer && browseWebView.canGoBack() -> browseWebView.goBack()
-                    isInAppMiniPlayer -> exitInAppMiniPlayer()
-                    webView.canGoBack() -> webView.goBack()
-                    else -> moveTaskToBack(true)
+                    search.isOpen -> search.close()
+                    playerState == PlayerState.EXPANDED -> setPlayerState(PlayerState.MINI)
+                    playerState == PlayerState.SHORTS -> closePlayer()
+                    else -> browseBack()
                 }
             }
         })
     }
 
-    // Do NOT call webView.onPause() or webView.pauseTimers() so background/screen-off play works.
-    override fun onPause() {
-        super.onPause()
-    }
-
-    override fun onStop() {
-        super.onStop()
-    }
+    // webView is deliberately never paused in onPause/onStop, so background play keeps working.
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
-        thumbExecutor.shutdownNow()
+        search.release()
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         PlaybackService.mediaCommandListener = null
         PlaybackService.seekCommandListener = null
         DownloadService.statusListener = null
-        if (isFinishing) {
-            stopService(Intent(this, PlaybackService::class.java))
-            browseWebView.destroy()
-            webView.destroy()
-        }
+        // Also on recreation: a leaked WebView would keep playing with no way to stop it
+        stopService(Intent(this, PlaybackService::class.java))
+        browseWebView.destroy()
+        webView.destroy()
         super.onDestroy()
     }
 
     companion object {
-        private const val HOME_URL = "https://m.youtube.com"
+        private const val SHORTS_URL = "https://m.youtube.com/shorts"
+        private const val SIGN_IN_URL =
+            "https://accounts.google.com/ServiceLogin?service=youtube&continue=" +
+                "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3D%252F"
+        private const val BLANK = "about:blank"
+        private const val DOCK_MS = 220L
         private val URL_REGEX = Regex("""https?://\S+""")
-
-        private val BROWSE_INTERCEPT_JS = """
-            (function() {
-                if (window.__ftBrowseIntercepted) return;
-                window.__ftBrowseIntercepted = true;
-                document.addEventListener('click', function(e) {
-                    var target = e.target;
-                    while (target && target.tagName !== 'A') {
-                        target = target.parentElement;
-                    }
-                    if (!target || !target.href) return;
-                    try {
-                        var u = new URL(target.href, location.origin);
-                        if (u.pathname.indexOf('/watch') === 0 || u.pathname.indexOf('/shorts/') === 0) {
-                            e.preventDefault();
-                            e.stopImmediatePropagation();
-                            if (window.FreeTubeBrowse) {
-                                window.FreeTubeBrowse.onVideoSelected(u.href);
-                            }
-                        }
-                    } catch (err) {}
-                }, true);
-            })();
-        """.trimIndent()
 
         private const val PREFS_NAME = "freetube_prefs"
         private const val KEY_PLAYBACK_MODE = "playback_mode"
@@ -1388,6 +1754,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_HIDE_RELATED = "hide_related_enabled"
         private const val KEY_AUTO_SKIP_ADS = "auto_skip_ads_enabled"
         private const val KEY_NO_IDLE_PAUSE = "no_idle_pause_enabled"
+        private const val KEY_NO_PREVIEW = "no_preview_enabled"
         private const val KEY_SWIPE_GESTURES = "swipe_gestures_enabled"
         private const val KEY_SCREEN_LOCK_ENABLED = "screen_lock_feature_enabled"
         private const val KEY_AUDIO_FX_ENABLED = "audio_fx_enabled"
