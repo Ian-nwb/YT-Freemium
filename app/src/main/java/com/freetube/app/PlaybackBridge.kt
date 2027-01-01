@@ -1279,16 +1279,13 @@ class PlaybackBridge(
 
                 // [title, channel] while the player's controls are showing, for the fullscreen overlay
                 window.__ftOverlayInfo = function() {
-                    const shown = Array.from(
-                        document.querySelectorAll('#player-control-container button, .ytp-chrome-bottom button')
-                    ).some(function(el) {
-                        if (!el.offsetWidth) return false;
-                        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-                            const c = getComputedStyle(n);
-                            if (c.visibility === 'hidden' || c.display === 'none' || Number(c.opacity) < 0.5) return false;
-                        }
-                        return true;
-                    });
+                    // The page hides this block with "visibility"; one hidden-label button outside it stays
+                    const own = document.querySelector('#player-control-container .player-controls-content');
+                    const bar = document.querySelector('.ytp-chrome-bottom');
+                    const movie = document.getElementById('movie_player');
+                    const shown = own
+                        ? getComputedStyle(own).visibility !== 'hidden' && own.offsetHeight > 0
+                        : Boolean(bar && bar.offsetHeight && movie && !movie.classList.contains('ytp-autohide'));
                     if (!shown) return ['', ''];
                     const p = document.getElementById('movie_player');
                     const d = (p && p.getVideoData && p.getVideoData()) || {};

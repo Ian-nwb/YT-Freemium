@@ -19,9 +19,10 @@ rot(){ adb shell settings put system accelerometer_rotation 0; adb shell setting
 say "fullscreen"; open; rot 1; sleep 5; say "hidden dom"; js "$K"; js "$I"; st "idle"; shot 01; adb shell input tap 1200 450; sleep 1; say "shown dom"; js "$K"; js "$I"; st "tapped"; shot 02; sleep 7; say "hidden again dom"; js "$K"; js "$I"; st "idle again"; shot 04
 say "short drag"; adb shell input swipe 1200 400 1200 520 600; sleep 3; js "$I"; shot 05
 say "slow long drag, screenshot in the middle"; (adb shell input swipe 1200 300 1200 850 2500 &); sleep 1.7; shot 06; sleep 5; st "after drag"; shot 07; js "$I"
-say "expand again"; rot 0; ui; XY=$(python3 -c "
-import re;m=re.search(r'id/miniCard[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',open('/tmp/u.xml').read());print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('0 0')"); echo $XY >>$C; adb shell input tap $XY; sleep 4; st expanded; shot 08; js "$I"
-say "fullscreen again, fast flick"; rot 1; adb shell input swipe 1200 300 1200 800 150; sleep 4; st "after flick"; shot 09
+say "fresh start, fast flick"; rot 0; adb shell am force-stop $P; open; rot 1; sleep 4; adb shell input swipe 1200 300 1200 800 150; sleep 4; st "after flick"; shot 09
+say "swipe gestures on"; rot 0; adb shell am force-stop $P
+adb shell "sed -i 's#</map>#<boolean name=\"swipe_gestures_opt_in\" value=\"true\" /></map>#' /data/data/$P/shared_prefs/freetube_prefs.xml; grep -c swipe_gestures /data/data/$P/shared_prefs/freetube_prefs.xml" >> $C
+open; rot 1; sleep 4; adb shell input swipe 400 300 400 800 500; sleep 3; js "$I"; st "left side swipe"; shot 10; adb shell input swipe 2000 300 2000 800 500; sleep 3; js "$I"; st "right side swipe"; adb shell input swipe 1200 300 1200 850 600; sleep 4; st "middle swipe"; shot 11
 adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob
