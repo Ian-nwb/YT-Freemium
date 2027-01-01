@@ -1277,6 +1277,24 @@ class PlaybackBridge(
                     }, { passive: true, capture: true });
                 });
 
+                // [title, channel] while the player's controls are showing, for the fullscreen overlay
+                window.__ftOverlayInfo = function() {
+                    const shown = Array.from(
+                        document.querySelectorAll('#player-control-container button, .ytp-chrome-bottom button')
+                    ).some(function(el) {
+                        if (!el.offsetWidth) return false;
+                        for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+                            const c = getComputedStyle(n);
+                            if (c.visibility === 'hidden' || c.display === 'none' || Number(c.opacity) < 0.5) return false;
+                        }
+                        return true;
+                    });
+                    if (!shown) return ['', ''];
+                    const p = document.getElementById('movie_player');
+                    const d = (p && p.getVideoData && p.getVideoData()) || {};
+                    return [d.title || document.title.replace(/ - YouTube$/, ''), d.author || ''];
+                };
+
                 // Where the video sits on the page, in CSS px: "top,height,viewportWidth"
                 window.__ftPlayerRect = function() {
                     const nodes = document.querySelectorAll('#player-container-id, .player-placeholder, video');
