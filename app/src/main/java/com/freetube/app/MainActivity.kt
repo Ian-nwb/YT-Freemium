@@ -2,6 +2,7 @@ package com.freetube.app
 
 import androidx.core.view.doOnNextLayout
 import kotlin.math.hypot
+import org.json.JSONArray
 import android.view.ViewConfiguration
 import android.Manifest
 import android.annotation.SuppressLint
@@ -373,7 +374,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupFullscreenGestures() {
         fullscreenContainer.gesturesEnabled = swipeGesturesEnabled
-        fullscreenContainer.onSwipeDown = { webView.webChromeClient?.onHideCustomView() }
+        fullscreenContainer.onPulledDown = {
+            webView.webChromeClient?.onHideCustomView()
+            setPlayerState(PlayerState.MINI, animate = false)
+            // The page is still leaving fullscreen; a paused video reports nothing, so ask again
+            for (delay in longArrayOf(250, 700, 1500)) {
+                uiHandler.postDelayed({ if (playerState == PlayerState.MINI) refreshPlayerBounds() }, delay)
+            }
+        }
         fullscreenContainer.gestureListener = object : FullscreenGestureLayout.GestureListener {
             override fun onBrightnessDelta(deltaFraction: Float) {
                 if (brightnessLevel < 0f) {
@@ -411,6 +419,24 @@ class MainActivity : AppCompatActivity() {
                 uiHandler.removeCallbacks(hideHudRunnable)
                 uiHandler.postDelayed(hideHudRunnable, 900)
             }
+        }
+    }
+
+    /** The title and channel over a fullscreen video, shown together with the player's controls. */
+    private val fullscreenTitleTick = object : Runnable {
+        override fun run() {
+            if (customView == null) return
+            webView.evaluateJavascript("window.__ftOverlayInfo ? window.__ftOverlayInfo() : null") { raw ->
+                val info = try { JSONArray(raw) } catch (_: Exception) { null }
+                val show = customView != null && info != null && info.optString(0).isNotEmpty() &&
+                    !isTouchLocked && !isInPictureInPictureMode && fullscreenContainer.translationY == 0f
+                if (show) {
+                    findViewById<TextView>(R.id.tvFullscreenTitle).text = info!!.optString(0)
+                    findViewById<TextView>(R.id.tvFullscreenChannel).text = info.optString(1)
+                }
+                findViewById<View>(R.id.fullscreenTitle).visibility = if (show) View.VISIBLE else View.GONE
+            }
+            uiHandler.postDelayed(this, 250)
         }
     }
 
@@ -1377,6 +1403,7 @@ class MainActivity : AppCompatActivity() {
                 tilt.enable()
                 setFullscreenSystemBars(true)
                 updateFloatingControlsVisibility()
+                uiHandler.post(fullscreenTitleTick)
             }
 
             override fun onHideCustomView() {
@@ -1384,6 +1411,12 @@ class MainActivity : AppCompatActivity() {
                 customView = null
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
+                uiHandler.removeCallbacks(fullscreenTitleTick)
+                findViewById<View>(R.id.fullscreenTitle).visibility = View.GONE
+                fullscreenContainer.animate().cancel()
+                fullscreenContainer.scaleX = 1f
+                fullscreenContainer.scaleY = 1f
+                fullscreenContainer.translationY = 0f
                 fullscreenContainer.visibility = View.GONE
                 brightnessLevel = -1f
                 window.attributes = window.attributes.apply { screenBrightness = -1f }

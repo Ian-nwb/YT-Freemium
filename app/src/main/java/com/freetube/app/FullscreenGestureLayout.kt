@@ -1,8 +1,10 @@
 package com.freetube.app
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import kotlin.math.abs
@@ -26,9 +28,11 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     var gestureListener: GestureListener? = null
     var gesturesEnabled: Boolean = false
 
-    /** Swiping down leaves fullscreen when the brightness and volume swipes are off. */
-    var onSwipeDown: (() -> Unit)? = null
-    private var leaving = false
+    /** Dragging the video down shrinks it under the finger and, far enough, docks the mini player. */
+    var onPulledDown: (() -> Unit)? = null
+    private var pulling = false
+    private var pullStartY = 0f
+    private var velocity: VelocityTracker? = null
 
     /** See [BackgroundWebView.holdSize]: fullscreen video must not be resized by picture-in-picture. */
     var holdSize: () -> Boolean = { false }
@@ -58,40 +62,39 @@ class FullscreenGestureLayout @JvmOverloads constructor(
     private var isLeftSide = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (!gesturesEnabled || gestureListener == null) {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = ev.x
-                    downY = ev.y
-                    leaving = false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dy = ev.y - downY
-                    // Not from the very top, where a swipe opens the system bars
-                    if (downY > height * 0.12f && dy > height * 0.18f && dy > abs(ev.x - downX) * 1.5f) {
-                        leaving = true
-                        return true
-                    }
-                }
-            }
-            return super.onInterceptTouchEvent(ev)
-        }
-
+        val gestures = gesturesEnabled && gestureListener != null
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = ev.x
-                downY = ev.y
+                downX = ev.rawX
+                downY = ev.rawY
                 lastY = ev.y
                 isDraggingVertical = false
-                isLeftSide = downX < width / 2f
+                pulling = false
+                isLeftSide = ev.x < width / 2f
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain().also { track(it, ev) }
             }
             MotionEvent.ACTION_MOVE -> {
-                val dx = abs(ev.x - downX)
-                val dy = abs(ev.y - downY)
-                if (dy > touchSlop && dy > dx * 1.5f) {
-                    isDraggingVertical = true
-                    lastY = ev.y
-                    return true
+                velocity?.let { track(it, ev) }
+                if (ev.pointerCount > 1) return super.onInterceptTouchEvent(ev)
+                val dx = abs(ev.rawX - downX)
+                val dy = ev.rawY - downY
+                if (abs(dy) > touchSlop && abs(dy) > dx * 1.5f) {
+                    // With brightness and volume on the sides, only the middle drags the video down.
+                    // Never from the very top, where a swipe opens the system bars.
+                    val x = downX / width.coerceAtLeast(1)
+                    val middle = !gestures || x in 0.33f..0.67f
+                    if (dy > 0 && middle && downY > height * 0.12f && onPulledDown != null) {
+                        pulling = true
+                        pullStartY = ev.rawY
+                        animate().cancel()
+                        return true
+                    }
+                    if (gestures) {
+                        isDraggingVertical = true
+                        lastY = ev.y
+                        return true
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -101,11 +104,46 @@ class FullscreenGestureLayout @JvmOverloads constructor(
         return super.onInterceptTouchEvent(ev)
     }
 
+    // The view moves while it is dragged, so speed and distance are measured on the screen
+    private fun track(tracker: VelocityTracker, ev: MotionEvent) {
+        val copy = MotionEvent.obtain(ev)
+        copy.setLocation(ev.rawX, ev.rawY)
+        tracker.addMovement(copy)
+        copy.recycle()
+    }
+
+    private fun pullTo(distance: Float) {
+        val progress = (distance / height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        pivotX = width / 2f
+        pivotY = height.toFloat()
+        scaleX = 1f - 0.35f * progress
+        scaleY = scaleX
+        translationY = distance.coerceAtLeast(0f) * 0.6f
+    }
+
+    private fun endPull(ev: MotionEvent) {
+        pulling = false
+        // From where the finger landed: a quick flick has few events before the drag is recognised
+        val distance = ev.rawY - downY
+        velocity?.computeCurrentVelocity(1000)
+        val speed = velocity?.yVelocity ?: 0f
+        val fast = 700f * resources.displayMetrics.density
+        val leave = ev.actionMasked == MotionEvent.ACTION_UP &&
+            (speed > fast || (distance > height * 0.22f && speed > -fast))
+        if (leave) {
+            onPulledDown?.invoke()
+        } else {
+            animate().scaleX(1f).scaleY(1f).translationY(0f).setDuration(180).start()
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (leaving) {
-            if (event.actionMasked == MotionEvent.ACTION_UP) {
-                leaving = false
-                onSwipeDown?.invoke()
+        if (pulling) {
+            velocity?.let { track(it, event) }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> pullTo(event.rawY - pullStartY)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> endPull(event)
             }
             return true
         }
