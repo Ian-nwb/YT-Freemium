@@ -16,14 +16,14 @@ I='(()=>{return "info="+JSON.stringify(window.__ftOverlayInfo&&__ftOverlayInfo()
 ui(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null; }
 st(){ ui; echo "$1: mini=$(grep -c 'id/miniCard' /tmp/u.xml) title=$(grep -c 'id/tvFullscreenTitle' /tmp/u.xml)" >> $C; }
 rot(){ adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation $1; sleep 6; }
-say "fullscreen"; open; rot 1; sleep 5; say "hidden dom"; js "$K"; js "$I"; st "idle"; shot 01; adb shell input tap 1200 450; sleep 1; say "shown dom"; js "$K"; js "$I"; st "tapped"; shot 02; sleep 7; say "hidden again dom"; js "$K"; js "$I"; st "idle again"; shot 04
-say "short drag"; adb shell input swipe 1200 400 1200 520 600; sleep 3; js "$I"; shot 05
-say "slow long drag, screenshot in the middle"; (adb shell input swipe 1200 300 1200 850 2500 &); sleep 1.7; shot 06; sleep 5; st "after drag"; shot 07; js "$I"
-say "fresh start, fast flick"; rot 0; adb shell am force-stop $P; open; rot 1; sleep 4; adb shell input swipe 1200 300 1200 800 150; sleep 4; st "after flick"; shot 09
+full(){ for i in 1 2 3; do rot 0; rot 1; sleep 3; R=$(timeout 25 node ci/cdp.mjs 9222 "/watch" -e "!!document.fullscreenElement"); echo "try $i fullscreen=$R" >> $C; [ "$R" = true ] && return; done; }
+fresh(){ rot 0; adb shell am force-stop $P; sleep 2; open; full; shot before_$1; }
+fresh flick; adb shell input swipe 1200 300 1200 800 150; sleep 5; js "$I"; st "fast flick"; shot flick
+fresh flick2; adb shell input swipe 1200 300 1200 800 150; sleep 5; st "fast flick again"; shot flick2
 say "swipe gestures on"; rot 0; adb shell am force-stop $P
 adb shell "sed -i 's#</map>#<boolean name=\"swipe_gestures_opt_in\" value=\"true\" /></map>#' /data/data/$P/shared_prefs/freetube_prefs.xml; grep -c swipe_gestures /data/data/$P/shared_prefs/freetube_prefs.xml" >> $C
-open; rot 1; sleep 4; adb shell input swipe 400 300 400 800 500; sleep 3; js "$I"; st "left side swipe"; shot 10; adb shell input swipe 2000 300 2000 800 500; sleep 3; js "$I"; st "right side swipe"; adb shell input swipe 1200 300 1200 850 600; sleep 4; st "middle swipe"; shot 11
-adb logcat -d | grep -c FATAL >> $C
+open; full; adb shell input swipe 400 300 400 800 500; sleep 3; js "$I"; st "left side"; shot left; adb shell input swipe 2000 800 2000 300 500; sleep 3; js "$I"; st "right side"; shot right; adb shell input swipe 1200 300 1200 850 600; sleep 4; st "middle"; shot middle
+adb logcat -d | grep -c FATAL >> $C; adb logcat -d | grep -iE "freetube|chromium.*[Ff]ullscreen" | grep -iE "fullscreen|exception" | head -20 >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob
 from PIL import Image
