@@ -18,12 +18,15 @@ st(){ ui; echo "$1: mini=$(grep -c 'id/miniCard' /tmp/u.xml) title=$(grep -c 'id
 rot(){ adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation $1; sleep 6; }
 full(){ for i in 1 2 3; do rot 0; rot 1; sleep 3; R=$(timeout 25 node ci/cdp.mjs 9222 "/watch" -e "!!document.fullscreenElement"); echo "try $i fullscreen=$R" >> $C; [ "$R" = true ] && return; done; }
 fresh(){ rot 0; adb shell am force-stop $P; sleep 2; open; full; shot before_$1; }
-fresh flick; adb shell input swipe 1200 300 1200 800 150; sleep 5; js "$I"; st "fast flick"; shot flick
-fresh flick2; adb shell input swipe 1200 300 1200 800 150; sleep 5; st "fast flick again"; shot flick2
+full(){ for i in 1 2 3; do rot 0; rot 1; sleep 3; R=$(timeout 25 node ci/cdp.mjs 9222 "/watch" -e "String(!!document.fullscreenElement)"); [ "$R" = true ] && break; adb shell input tap 1200 450; sleep 1; done; echo "fullscreen=$R" >> $C; }
+again(){ rot 0; XY=$(st x >/dev/null; python3 -c "
+import re;m=re.search(r'id/miniCard[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',open('/tmp/u.xml').read());print((int(m[1])+int(m[3]))//2,(int(m[2])+int(m[4]))//2) if m else print('0 0')"); adb shell am force-stop $P; sleep 2; open; full; }
+for n in 1 2 3; do again; shot before_$n; adb shell input swipe 1200 300 1200 800 150; sleep 5; st "fast flick $n"; shot flick$n; done
 say "swipe gestures on"; rot 0; adb shell am force-stop $P
-adb shell "sed -i 's#</map>#<boolean name=\"swipe_gestures_opt_in\" value=\"true\" /></map>#' /data/data/$P/shared_prefs/freetube_prefs.xml; grep -c swipe_gestures /data/data/$P/shared_prefs/freetube_prefs.xml" >> $C
-open; full; adb shell input swipe 400 300 400 800 500; sleep 3; js "$I"; st "left side"; shot left; adb shell input swipe 2000 800 2000 300 500; sleep 3; js "$I"; st "right side"; shot right; adb shell input swipe 1200 300 1200 850 600; sleep 4; st "middle"; shot middle
-adb logcat -d | grep -c FATAL >> $C; adb logcat -d | grep -iE "freetube|chromium.*[Ff]ullscreen" | grep -iE "fullscreen|exception" | head -20 >> $C
+echo '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="swipe_gestures_opt_in" value="true" /></map>' > /tmp/pref.xml; adb push /tmp/pref.xml /data/local/tmp/pref.xml; adb shell chmod 644 /data/local/tmp/pref.xml
+adb shell "run-as $P sh -c 'mkdir -p shared_prefs; cp /data/local/tmp/pref.xml shared_prefs/freetube_prefs.xml'; run-as $P cat shared_prefs/freetube_prefs.xml" >> $C 2>&1
+open; full; adb shell input swipe 400 300 400 800 500; sleep 3; st "left side"; shot left; adb shell input swipe 2000 300 2000 800 500; sleep 3; st "right side"; shot right; adb shell input swipe 1200 300 1200 850 600; sleep 4; st "middle"; shot middle
+adb logcat -d | grep -c FATAL >> $C
 python3 -m pip install -q pillow; python3 -c "
 import glob
 from PIL import Image

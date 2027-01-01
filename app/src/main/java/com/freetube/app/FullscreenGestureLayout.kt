@@ -123,7 +123,8 @@ class FullscreenGestureLayout @JvmOverloads constructor(
 
     private fun endPull(ev: MotionEvent) {
         pulling = false
-        val distance = ev.rawY - pullStartY
+        // From where the finger landed: a quick flick has few events before the drag is recognised
+        val distance = ev.rawY - downY
         velocity?.computeCurrentVelocity(1000)
         val speed = velocity?.yVelocity ?: 0f
         val fast = 700f * resources.displayMetrics.density
