@@ -1,7 +1,7 @@
 #!/bin/bash
 set -x; ADB=$(command -v adb); adb(){ timeout 60 $ADB "$@"; }
 mkdir -p out; P=com.freetube.app; C=out/checks.txt
-adb root; sleep 3; adb install -r -g "$(ls app/build/outputs/apk/debug/*universal*.apk)"
+adb root; sleep 3; adb shell settings put secure immersive_mode_confirmations confirmed; adb install -r -g "$(ls app/build/outputs/apk/debug/*universal*.apk)"
 adb shell settings put global hide_error_dialogs 1; adb logcat -c
 shot(){ adb exec-out screencap -p > out/$1.png; }
 js(){ timeout 25 node ci/cdp.mjs 9222 "/watch" -e "$1" >> $C; }
@@ -11,11 +11,12 @@ END='(()=>{const v=document.querySelector("video");v.currentTime=v.duration-6;re
 adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 25; adb shell am force-stop com.google.android.apps.nexuslauncher
 open(){ adb shell am start -a android.intent.action.VIEW -d "https://youtu.be/dQw4w9WgXcQ" $P >/dev/null; sleep 14; adb forward tcp:9222 localabstract:webview_devtools_remote_$(adb shell pidof $P | tr -d '\r'); }
 
+K='(()=>{const b=[...document.querySelectorAll("#player-control-container button,.ytp-chrome-bottom button")].filter(e=>e.offsetWidth);const seen={};const out=[];for(const e of b){let chain=[];for(let n=e;n&&n.nodeType===1&&n.id!=="player-container-id";n=n.parentElement){const c=getComputedStyle(n);chain.push(n.tagName+"#"+n.id+"."+String(n.className).slice(0,70)+" o="+c.opacity+(c.visibility!="visible"?" vis="+c.visibility:"")+(c.pointerEvents!="auto"?" pe="+c.pointerEvents:""))}const k=chain.slice(-4).join(" < ");if(!seen[k]){seen[k]=1;const r=e.getBoundingClientRect();out.push((e.getAttribute("aria-label")||"?")+" top="+Math.round(r.top)+"\n   "+chain.join("\n   "))}}return out.slice(0,6).join("\n")})()'
 I='(()=>{return "info="+JSON.stringify(window.__ftOverlayInfo&&__ftOverlayInfo())+" fs="+!!document.fullscreenElement+" buttons="+[...document.querySelectorAll("#player-control-container button,.ytp-chrome-bottom button")].filter(e=>e.offsetWidth).length+" paused="+document.querySelector("video").paused})()'
 ui(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb pull /sdcard/u.xml /tmp/u.xml >/dev/null; }
 st(){ ui; echo "$1: mini=$(grep -c 'id/miniCard' /tmp/u.xml) title=$(grep -c 'id/tvFullscreenTitle' /tmp/u.xml)" >> $C; }
 rot(){ adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation $1; sleep 6; }
-say "fullscreen"; open; rot 1; js "$I"; shot 01; adb shell input tap 1200 540; sleep 1; shot 02; js "$I"; adb shell input tap 1200 540; sleep 1; adb shell input tap 1200 540; sleep 1; js "$I"; st "controls"; shot 03; sleep 6; js "$I"; st "hidden again"; shot 04
+say "fullscreen"; open; rot 1; sleep 5; say "hidden dom"; js "$K"; js "$I"; st "idle"; shot 01; adb shell input tap 1200 450; sleep 1; say "shown dom"; js "$K"; js "$I"; st "tapped"; shot 02; sleep 7; say "hidden again dom"; js "$K"; js "$I"; st "idle again"; shot 04
 say "short drag"; adb shell input swipe 1200 400 1200 520 600; sleep 3; js "$I"; shot 05
 say "slow long drag, screenshot in the middle"; (adb shell input swipe 1200 300 1200 850 2500 &); sleep 1.7; shot 06; sleep 5; st "after drag"; shot 07; js "$I"
 say "expand again"; rot 0; ui; XY=$(python3 -c "
