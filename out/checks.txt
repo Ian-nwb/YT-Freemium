@@ -1,0 +1,17 @@
+x: mini=0 title=0
+fullscreen=true
+fast flick 1: mini=1 title=0
+x: mini=1 title=0
+fullscreen=true
+fast flick 2: mini=0 title=1
+x: mini=0 title=0
+fullscreen=true
+fast flick 3: mini=1 title=0
+== swipe gestures on
++ timeout 60 /usr/local/lib/android/sdk/platform-tools/adb shell 'run-as com.freetube.app sh -c '\''mkdir -p shared_prefs; cp /data/local/tmp/pref.xml shared_prefs/freetube_prefs.xml'\''; run-as com.freetube.app cat shared_prefs/freetube_prefs.xml'
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="swipe_gestures_opt_in" value="true" /></map>
+fullscreen=true
+left side: mini=0 title=0
+right side: mini=0 title=0
+middle: mini=1 title=0
+0
